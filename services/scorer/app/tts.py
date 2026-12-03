@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 import os
+from collections.abc import Callable
 from typing import Protocol
 
 import numpy as np
@@ -30,6 +31,12 @@ SILENCE_DB = -45.0
 # and then it fills the spare time with a second take: 옷 came out as "옷 … 옷" in about 1 of 100.
 REPEAT_GAP_S = 0.3
 ATTEMPTS = 4
+# The gap is not enough on its own: 책 and 밑 come out as "책책" with only 0.2 s between the takes,
+# while 앉다 and 짧다 have stops that long inside them. With the scoring model at hand the takes are
+# counted by ear instead: the phones it hears are matched against the word once and twice.
+
+# Hears a clip at the given sample rate and returns the phones in it (the scorer's recognizer).
+Listener = Callable[[np.ndarray, int], list[str]]
 
 
 class Synthesizer(Protocol):
@@ -112,6 +119,40 @@ def is_repeat(parts: list[tuple[int, int]]) -> bool:
     return 0.6 <= a / b <= 1 / 0.6
 
 
+def first_take(x: np.ndarray, rate: int) -> np.ndarray:
+    """The clip up to the first quiet stretch, for a word said twice in every attempt."""
+    parts = takes(x, rate, gap_s=0.08)
+    return trim(x[: parts[0][1] + int(rate * 0.1)], rate) if len(parts) >= 2 else x
+
+
+def distance(a: list[str], b: list[str]) -> int:
+    """Edit distance between two phone sequences."""
+    row = list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        prev, row[0] = row[0], i
+        for j, y in enumerate(b, 1):
+            prev, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, prev + (x != y))
+    return row[-1]
+
+
+def said_twice(heard: list[str], expected: list[str]) -> bool:
+    """The phones heard are closer to the word said twice than once (밑 heard as "mimi" ties, and
+    is told apart by its length)."""
+    if not heard or not expected:
+        return False
+    once, twice = distance(heard, expected), distance(heard, expected * 2)
+    return twice < once or (twice == once and len(heard) > len(expected) * 1.3)
+
+
+def expected_phones(text: str) -> list[str] | None:
+    from .g2p import reference
+
+    try:
+        return [p.phone for p in reference(text).phones] or None
+    except Exception:  # text the g2p can't read: fall back to the gap
+        return None
+
+
 def is_single_word(text: str) -> bool:
     return not any(c.isspace() or c in ",.?!…~" for c in text.strip())
 
@@ -122,19 +163,34 @@ def to_mp3(x: np.ndarray, rate: int) -> bytes:
     return buf.getvalue()
 
 
-def speak(synth: Synthesizer, text: str, voice: str = DEFAULT_VOICE) -> bytes:
-    """Text -> cleaned-up MP3. A single word said twice is made again, and if every attempt
-    repeats it, only the first take is kept."""
+def speak(synth: Synthesizer, text: str, voice: str = DEFAULT_VOICE, listen: Listener | None = None) -> bytes:
+    """Text -> cleaned-up MP3. A single word said twice is made again; with `listen`, the attempt
+    heard closest to the word wins. If every attempt repeats it, only the first take is kept."""
     rate = synth.sample_rate
-    first = None
-    for _ in range(ATTEMPTS if is_single_word(text) else 1):
+    single = is_single_word(text)
+    expected = expected_phones(text) if single and listen else None
+    best: tuple[int, np.ndarray] | None = None
+    doubled = None
+    for _ in range(ATTEMPTS if single else 1):
         audio = trim(highpass(synth.synthesize(text, voice), rate), rate)
         if len(audio) == 0:
             continue
-        parts = takes(audio, rate)
-        if not is_single_word(text) or not is_repeat(parts):
+        if not single:
             return to_mp3(audio, rate)
-        first = first if first is not None else trim(audio[: parts[0][1] + int(rate * 0.1)], rate)
-    if first is None or len(first) == 0:
+        if listen and expected:
+            heard = listen(audio, rate)
+            if not said_twice(heard, expected):
+                off = distance(heard, expected)
+                if off == 0:
+                    return to_mp3(audio, rate)
+                if best is None or off < best[0]:
+                    best = (off, audio)
+                continue
+        elif not is_repeat(takes(audio, rate)):
+            return to_mp3(audio, rate)
+        doubled = doubled if doubled is not None else audio
+    if best is not None:
+        return to_mp3(best[1], rate)
+    if doubled is None:
         raise ValueError("the model produced only silence")
-    return to_mp3(first, rate)
+    return to_mp3(first_take(doubled, rate), rate)

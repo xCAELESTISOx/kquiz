@@ -127,6 +127,8 @@ export const cardAudio = sqliteTable("card_audio", {
   mime: text("mime").notNull(),
   data: blob("data", { mode: "buffer" }).notNull(),
   createdAt: timestamp("created_at").notNull(),
+  /** To be made again (0025): played as it is until the new recording replaces it. */
+  redo: integer("redo", { mode: "boolean" }).notNull().default(false),
 });
 
 export const reviewStates = sqliteTable(

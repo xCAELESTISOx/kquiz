@@ -195,3 +195,28 @@ describe("migration 0022 (single words in M1 made again)", () => {
     rmSync(dir, { recursive: true });
   });
 });
+
+describe("migration 0025 (single words made again)", () => {
+  it("marks single-word card audio for redo and drops M1 single words", () => {
+    const dir = mkdtempSync(join(tmpdir(), "kquiz-0025-"));
+    const file = join(dir, "kquiz.db");
+    const sqlite = new Database(file);
+    migrateUpTo(sqlite, dir, 24);
+    sqlite.exec(`
+      insert into cards (id, user_id, korean, korean_key, meaning, examples, tags, speakable, source, created_at, updated_at)
+        values (1, 1, '책', '책', 'книга', '[]', '[]', 1, 'app', 1, 1), (2, 1, '책을 읽어요', '책을읽어요', 'читаю', '[]', '[]', 1, 'app', 1, 1);
+      insert into card_audio values (1, '책', 'audio/mpeg', x'01', 1), (2, '책을 읽어요', 'audio/mpeg', x'02', 1);
+      insert into voice_audio values ('책', 'M1', 'audio/mpeg', x'03', 1), ('책을 읽어요', 'M1', 'audio/mpeg', x'04', 1);
+    `);
+    sqlite.close();
+
+    const db = openDb(file);
+    expect(db.$client.prepare("select card_id, redo from card_audio order by card_id").all()).toEqual([
+      { card_id: 1, redo: 1 },
+      { card_id: 2, redo: 0 },
+    ]);
+    expect(db.$client.prepare("select text from voice_audio").all()).toEqual([{ text: "책을 읽어요" }]);
+    db.$client.close();
+    rmSync(dir, { recursive: true });
+  });
+});
