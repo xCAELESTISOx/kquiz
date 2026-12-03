@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { audioWorker, BadTextError, httpSpeaker, type Speaker } from "./cardAudio.js";
 import { createCards } from "./cardStore.js";
-import { cards, users } from "./db/schema.js";
+import { cardAudio, cards, users } from "./db/schema.js";
 import { testApp } from "./testing.js";
 import { OWNER_ID } from "./users.js";
 
@@ -105,6 +105,27 @@ describe("card audio", () => {
     expect(calls).toHaveLength(3);
     const ids = t.db.select({ id: cards.id }).from(cards).all().map((c) => c.id);
     for (const id of ids) expect((await t.request(`/cards/${id}/audio`)).status).toBe(200);
+  });
+
+  it("makes a recording marked for redo again, playing the old one meanwhile without letting the app keep it", async () => {
+    const t = await withCards("책", "책상");
+    const worker = audioWorker(t.db, fakeSpeaker().speaker, () => t.clock.now, []);
+    expect(await worker.runOnce()).toBe(2);
+    t.db.update(cardAudio).set({ redo: true }).run();
+
+    const old = await t.request(`/cards/${t.ids[0]}/audio`);
+    expect(old.status).toBe(200);
+    expect(old.headers.get("cache-control")).toContain("no-store");
+
+    const again = fakeSpeaker();
+    const redo = audioWorker(t.db, again.speaker, () => t.clock.now, []);
+    // A long backfill: one per tick, so pronunciation scoring gets the CPU in between.
+    expect(await redo.runOnce()).toBe(1);
+    expect(await redo.runOnce()).toBe(1);
+    expect(again.calls).toEqual(["책", "책상"]);
+    expect(await redo.runOnce()).toBe(0);
+    const fresh = await t.request(`/cards/${t.ids[0]}/audio`);
+    expect(fresh.headers.get("cache-control")).toBe("private, no-cache");
   });
 
   it("stops a pass while the scorer is down and skips texts it refuses", async () => {

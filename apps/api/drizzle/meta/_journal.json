@@ -176,6 +176,13 @@
       "when": 1795200300000,
       "tag": "0024_grammar",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "6",
+      "when": 1795200400000,
+      "tag": "0025_redo_single_words",
+      "breakpoints": true
     }
   ]
 }

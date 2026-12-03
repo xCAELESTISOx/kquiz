@@ -39,7 +39,13 @@ export function httpSpeaker(baseUrl: string, fetchImpl: typeof fetch = fetch): S
   };
 }
 
-export type StoredAudio = { data: Uint8Array; mime: string; etag: string };
+export type StoredAudio = {
+  data: Uint8Array;
+  mime: string;
+  etag: string;
+  /** Still to be made again (card_audio.redo): the app plays it but doesn't keep it. */
+  provisional?: boolean;
+};
 
 /**
  * The card's audio, if the card is `userId`'s and the audio was made from its current Korean; with
@@ -51,12 +57,12 @@ export function getCardAudio(db: Db, userId: number, cardId: number, voice?: Ext
     return card && getVoiceAudio(db, card.korean, voice);
   }
   const row = db
-    .select({ data: cardAudio.data, mime: cardAudio.mime, createdAt: cardAudio.createdAt })
+    .select({ data: cardAudio.data, mime: cardAudio.mime, createdAt: cardAudio.createdAt, redo: cardAudio.redo })
     .from(cardAudio)
     .innerJoin(cards, and(eq(cards.id, cardAudio.cardId), eq(cards.korean, cardAudio.text)))
     .where(and(eq(cardAudio.cardId, cardId), eq(cards.userId, userId)))
     .get();
-  if (row) return { data: row.data, mime: row.mime, etag: `"${cardId}-${row.createdAt.getTime()}"` };
+  if (row) return { data: row.data, mime: row.mime, etag: `"${cardId}-${row.createdAt.getTime()}"`, provisional: row.redo };
   // A word re-added or reworded to a text the library already has: served at once, before the
   // worker has copied it to the card, so the app never falls back to the phone's voice for it.
   const card = db.select({ korean: cards.korean }).from(cards).where(and(eq(cards.id, cardId), eq(cards.userId, userId))).get();
@@ -79,19 +85,36 @@ export function nextCardWithoutAudio(db: Db, skip: number[] = []): { id: number;
     .get();
 }
 
+/** The oldest card whose recording is to be made again (0025_redo_single_words.sql), owner's first. */
+export function nextCardToRedo(db: Db, skip: number[] = []): { id: number; korean: string } | undefined {
+  return db
+    .select({ id: cards.id, korean: cards.korean })
+    .from(cards)
+    .innerJoin(cardAudio, and(eq(cardAudio.cardId, cards.id), eq(cardAudio.text, cards.korean)))
+    .where(and(eq(cardAudio.redo, true), skip.length ? notInArray(cards.id, skip) : undefined))
+    .orderBy(sql`${cards.userId} <> ${OWNER_ID}`, asc(cards.id))
+    .limit(1)
+    .get();
+}
+
 /**
  * Audio already made for exactly this Korean: another card's (two people learning the same word),
  * or the library's, which keeps recordings of deleted and reworded cards and of examples.
  */
 export function audioForText(db: Db, text: string): Uint8Array | undefined {
   return (
-    db.select({ data: cardAudio.data }).from(cardAudio).where(eq(cardAudio.text, text)).limit(1).get()?.data ??
+    db
+      .select({ data: cardAudio.data })
+      .from(cardAudio)
+      .where(and(eq(cardAudio.text, text), eq(cardAudio.redo, false)))
+      .limit(1)
+      .get()?.data ??
     db.select({ data: speechAudio.data }).from(speechAudio).where(eq(speechAudio.text, text)).get()?.data
   );
 }
 
 export function saveCardAudio(db: Db, cardId: number, text: string, data: Uint8Array, now: Date) {
-  const values = { text, mime: "audio/mpeg", data: Buffer.from(data), createdAt: now };
+  const values = { text, mime: "audio/mpeg", data: Buffer.from(data), createdAt: now, redo: false };
   db.insert(cardAudio)
     .values({ cardId, ...values })
     .onConflictDoUpdate({ target: cardAudio.cardId, set: values })
@@ -101,7 +124,15 @@ export function saveCardAudio(db: Db, cardId: number, text: string, data: Uint8A
 // A text the scorer refused is tried again after a day, in case the model or the text changed.
 const BAD_TEXT_RETRY_MS = 24 * 60 * 60 * 1000;
 
-type Job = { key: string; text: string; voice?: ExtraVoice; save(mp3: Uint8Array): void; ready?: Uint8Array };
+type Job = {
+  key: string;
+  text: string;
+  voice?: ExtraVoice;
+  save(mp3: Uint8Array): void;
+  ready?: Uint8Array;
+  /** Low priority: one per tick. */
+  backfill?: boolean;
+};
 
 /**
  * Makes audio for every card that lacks it, one at a time, then for example sentences and drill
@@ -130,6 +161,19 @@ export function audioWorker(
           // The card may have changed or gone while the audio was being made.
           const current = db.select({ korean: cards.korean }).from(cards).where(eq(cards.id, card.id)).get();
           if (current?.korean === card.korean) saveCardAudio(db, card.id, card.korean, mp3, now());
+        },
+      };
+    }
+    // A recording to make again: never the library's copy, which may be the same doubled take.
+    const redo = nextCardToRedo(db, skipCards);
+    if (redo) {
+      return {
+        key: `card:${redo.id}`,
+        text: redo.korean,
+        backfill: true,
+        save(mp3) {
+          const current = db.select({ korean: cards.korean }).from(cards).where(eq(cards.id, redo.id)).get();
+          if (current?.korean === redo.korean) saveCardAudio(db, redo.id, redo.korean, mp3, now());
         },
       };
     }
@@ -167,9 +211,9 @@ export function audioWorker(
           made++;
           if (failing) console.log("tts: back to normal");
           failing = false;
-          // Examples, drill words and other voices are a long, low-priority backfill: one per tick,
+          // Recordings made again, examples, drill words and other voices are a long, low-priority backfill: one per tick,
           // so new cards and pronunciation scoring get the CPU in between.
-          if (!job.key.startsWith("card:")) break;
+          if (!job.key.startsWith("card:") || job.backfill) break;
         } catch (error) {
           if (error instanceof BadTextError) {
             console.warn(`tts: ${job.key} refused: ${error.message}`);

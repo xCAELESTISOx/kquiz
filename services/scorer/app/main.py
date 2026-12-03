@@ -118,7 +118,9 @@ async def speak(
     async def job() -> bytes:
         async with state.tts_job:
             try:
-                return await run_in_threadpool(lambda: tts.speak(_synth(state), text, voice))
+                # The scoring model, when loaded, listens to each take of a single word (tts.said_twice).
+                listen = state.scorer.heard if state.scorer is not None else None
+                return await run_in_threadpool(lambda: tts.speak(_synth(state), text, voice, listen))
             finally:
                 state.synth_used_at = time.monotonic()
 

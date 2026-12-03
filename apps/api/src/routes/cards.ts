@@ -129,7 +129,8 @@ export function cardRoutes(db: Db, now: () => Date, timeZone: string) {
     if (voice !== undefined && !isExtraVoice(voice)) return c.json({ error: "not_found" }, 404);
     const audio = id.success ? getCardAudio(db, c.get("user").id, id.data, voice) : undefined;
     if (!audio) return c.json({ error: "not_found" }, 404);
-    const headers = { "cache-control": "private, no-cache", etag: audio.etag };
+    // A recording about to be made again is not to be kept: the app's audio cache honours no-store.
+    const headers = { "cache-control": audio.provisional ? "private, no-store" : "private, no-cache", etag: audio.etag };
     if (c.req.header("if-none-match") === audio.etag) return c.body(null, 304, headers);
     return c.body(audio.data as Uint8Array<ArrayBuffer>, 200, { ...headers, "content-type": audio.mime });
   });

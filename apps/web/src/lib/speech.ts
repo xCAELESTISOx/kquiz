@@ -34,8 +34,12 @@ const MISSING_RECHECK_MS = 15_000;
 const RETRY_DELAYS_MS = [700, 2000, 5000];
 
 // MP3s are also kept in Cache Storage, so a card heard once plays at once next time, even after
-// the app was closed. The key carries the Korean: when it changes, so does the audio.
-const AUDIO_CACHE = "kquiz-audio-v1";
+// the app was closed. The key carries the Korean: when it changes, so does the audio. v2: single
+// words said twice were made again (0025_redo_single_words.sql); a recording still waiting for
+// that comes with no-store and is not kept.
+const AUDIO_CACHE = "kquiz-audio-v2";
+const OLD_AUDIO_CACHES = ["kquiz-audio-v1"];
+let oldCachesDropped = false;
 const MAX_CACHED = 1500;
 
 const baseUrl = (id: number) => `/api/cards/${id}/audio`;
@@ -45,7 +49,12 @@ const cacheKey = (card: SpeechCard) =>
 
 async function openAudioCache(): Promise<Cache | undefined> {
   try {
-    return typeof caches === "undefined" ? undefined : await caches.open(AUDIO_CACHE);
+    if (typeof caches === "undefined") return undefined;
+    if (!oldCachesDropped) {
+      oldCachesDropped = true;
+      await Promise.all(OLD_AUDIO_CACHES.map((name) => caches.delete(name))).catch(() => {});
+    }
+    return await caches.open(AUDIO_CACHE);
   } catch {
     return undefined;
   }
@@ -78,7 +87,7 @@ export async function loadAudio(card: SpeechCard, delays: readonly number[] = RE
         .blob()
         .catch(() => undefined);
       if (blob?.size) {
-        if (cache) {
+        if (cache && !res.headers.get("cache-control")?.includes("no-store")) {
           await cache.put(cacheKey(card), res).catch(() => {});
           void pruneAudioCache(cache, card);
         }

@@ -63,6 +63,12 @@ class Scorer:
         self.recognizer = recognizer
         self.groups, self.mapping = projection(recognizer.vocab)
 
+    def heard(self, x: np.ndarray, rate: int) -> list[str]:
+        """The phones the model hears in a clip, best path: tts.py uses it to catch a word said twice."""
+        x = audio_mod.normalize(audio_mod.resample(np.asarray(x, dtype=np.float32), rate))
+        logp = project(self.recognizer.log_probs(x), self.groups)
+        return [CLASSES[i] for i in ctc_greedy(logp, BLANK_ID)]
+
     def score_wav(self, data: bytes, text: str) -> Result:
         ref = reference(text)  # validate text before spending CPU on audio
         t0 = time.perf_counter()

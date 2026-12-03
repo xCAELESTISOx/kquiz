@@ -91,6 +91,55 @@ def test_speak_keeps_the_first_take_when_every_attempt_repeats():
     assert synth.calls == tts.ATTEMPTS
 
 
+class Ear:
+    """Hears 책 twice in the first `doubles` takes, then 책 or 체 (no final) from `then`."""
+
+    def __init__(self, doubles: int, then: list[list[str]] | None = None):
+        self.doubles = doubles
+        self.then = then or [["tɕʰ", "e", "k"]]
+        self.calls = 0
+
+    def __call__(self, audio: np.ndarray, rate: int) -> list[str]:
+        self.calls += 1
+        if self.calls <= self.doubles:
+            return ["tɕʰ", "e", "k", "tɕʰ", "e", "k"]
+        return self.then[min(self.calls - self.doubles - 1, len(self.then) - 1)]
+
+
+def test_said_twice_tells_a_repeat_from_a_slip():
+    chaek = ["tɕʰ", "e", "k"]
+    assert tts.said_twice(["tɕʰ", "e", "k", "tɕʰ", "e", "k"], chaek)
+    assert tts.said_twice(["m", "i", "m", "i"], ["m", "i", "t"])  # 밑 밑, finals swallowed
+    assert not tts.said_twice(["tɕʰ", "e"], chaek)
+    assert not tts.said_twice(["t͈ɕ", "a", "l", "p", "t͈", "t͈", "a"], ["t͈ɕ", "a", "l", "t͈", "a"])  # 짧다
+    assert not tts.said_twice([], chaek)
+
+
+def test_speak_listens_for_a_word_said_twice_even_with_a_short_pause():
+    # One take, as far as the pause check can tell: the ear has to catch it.
+    synth = FakeSynth()
+    ear = Ear(doubles=1)
+    tts.speak(synth, "책", "M1", ear)
+    assert len(synth.calls) == 2 and ear.calls == 2
+
+
+def test_speak_keeps_the_take_heard_closest_to_the_word():
+    synth = FakeSynth()
+    ear = Ear(doubles=0, then=[["tɕʰ", "e"], ["tɕʰ", "e"], ["tɕʰ", "e"], ["tɕʰ", "e"]])
+    tts.speak(synth, "책", "M1", ear)
+    assert len(synth.calls) == tts.ATTEMPTS
+    ear = Ear(doubles=0, then=[["tɕʰ", "e"], ["tɕʰ", "e", "k"]])
+    synth = FakeSynth()
+    tts.speak(synth, "책", "M1", ear)
+    assert len(synth.calls) == 2
+
+
+def test_speak_does_not_listen_to_sentences():
+    ear = Ear(doubles=99)
+    tts.speak(FakeSynth(), "책을 읽습니다.", "M1", ear)
+    assert ear.calls == 0
+
+
 def test_speak_leaves_pauses_in_sentences():
     synth = RepeatingSynth(repeats=99)
     assert duration(tts.speak(synth, "옷을 샀습니다.", "M1")) > 0.9
