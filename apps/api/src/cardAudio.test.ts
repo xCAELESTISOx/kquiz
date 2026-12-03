@@ -119,7 +119,9 @@ describe("card audio", () => {
 
     const again = fakeSpeaker();
     const redo = audioWorker(t.db, again.speaker, () => t.clock.now, []);
-    expect(await redo.runOnce()).toBe(2);
+    // A long backfill: one per tick, so pronunciation scoring gets the CPU in between.
+    expect(await redo.runOnce()).toBe(1);
+    expect(await redo.runOnce()).toBe(1);
     expect(again.calls).toEqual(["책", "책상"]);
     expect(await redo.runOnce()).toBe(0);
     const fresh = await t.request(`/cards/${t.ids[0]}/audio`);

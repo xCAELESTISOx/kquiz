@@ -124,7 +124,15 @@ export function saveCardAudio(db: Db, cardId: number, text: string, data: Uint8A
 // A text the scorer refused is tried again after a day, in case the model or the text changed.
 const BAD_TEXT_RETRY_MS = 24 * 60 * 60 * 1000;
 
-type Job = { key: string; text: string; voice?: ExtraVoice; save(mp3: Uint8Array): void; ready?: Uint8Array };
+type Job = {
+  key: string;
+  text: string;
+  voice?: ExtraVoice;
+  save(mp3: Uint8Array): void;
+  ready?: Uint8Array;
+  /** Low priority: one per tick. */
+  backfill?: boolean;
+};
 
 /**
  * Makes audio for every card that lacks it, one at a time, then for example sentences and drill
@@ -162,6 +170,7 @@ export function audioWorker(
       return {
         key: `card:${redo.id}`,
         text: redo.korean,
+        backfill: true,
         save(mp3) {
           const current = db.select({ korean: cards.korean }).from(cards).where(eq(cards.id, redo.id)).get();
           if (current?.korean === redo.korean) saveCardAudio(db, redo.id, redo.korean, mp3, now());
@@ -202,9 +211,9 @@ export function audioWorker(
           made++;
           if (failing) console.log("tts: back to normal");
           failing = false;
-          // Examples, drill words and other voices are a long, low-priority backfill: one per tick,
+          // Recordings made again, examples, drill words and other voices are a long, low-priority backfill: one per tick,
           // so new cards and pronunciation scoring get the CPU in between.
-          if (!job.key.startsWith("card:")) break;
+          if (!job.key.startsWith("card:") || job.backfill) break;
         } catch (error) {
           if (error instanceof BadTextError) {
             console.warn(`tts: ${job.key} refused: ${error.message}`);
