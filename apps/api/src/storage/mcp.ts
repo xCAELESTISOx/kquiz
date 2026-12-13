@@ -14,6 +14,7 @@ import type { CardQuery, CardStore, DrillStore, GrammarStore, Member, NewDrill, 
 import { fetchPicture, PictureError, processPicture, setCardPicture, setPictureHasText } from "../pictures.js";
 import { linkSimilar, unlinkSimilar, withSimilar } from "../similar.js";
 import { findLeeches } from "../leeches.js";
+import { markLearned } from "../newCards.js";
 import { listSessionLogs, recentSessionLogs, sessionLog } from "../sessionLogs.js";
 import { addDrills, listDrills } from "../practice.js";
 import { getStats } from "../reviewStore.js";
@@ -161,6 +162,18 @@ export class SqliteCardStore implements CardStore {
       }
     });
     return { saved, notFound };
+  }
+
+  async markLearned(ids: string[], now: Date) {
+    const learned: string[] = [];
+    const already: string[] = [];
+    const notFound: string[] = [];
+    for (const id of ids) {
+      const numericId = Number(id);
+      const result = Number.isSafeInteger(numericId) && numericId > 0 ? markLearned(this.db, this.userId, numericId, now, this.timeZone) : "not_found";
+      (result === "learned" ? learned : result === "not_queued" ? already : notFound).push(id);
+    }
+    return { learned, already, notFound };
   }
 
   async linkSimilar(pairs: SimilarPair[]): Promise<SimilarResult> {

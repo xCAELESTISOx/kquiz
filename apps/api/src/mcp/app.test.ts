@@ -280,6 +280,7 @@ describe("mcp tools", () => {
       "link_similar_grammar",
       "list_session_logs",
       "list_sound_drills",
+      "mark_learned",
       "set_roots",
       "update_card",
       "update_grammar",
@@ -493,6 +494,15 @@ describe("mcp tools", () => {
     const client = await mcpClient((await connect()).access_token);
     await client.callTool({ name: "add_cards", arguments: { cards: [{ korean: "물", meaning: "вода", examples }] } });
     expect(parse(await client.callTool({ name: "get_stats", arguments: {} }))).toMatchObject({ cards: 1, dueMeaning: 0, queued: 1 });
+  });
+
+  it("marks words already known as learned", async () => {
+    const client = await mcpClient((await connect()).access_token);
+    const added = parse(await client.callTool({ name: "add_cards", arguments: { cards: [{ korean: "물", meaning: "вода", examples }] } }));
+    const id = added.created[0].id;
+    expect(parse(await client.callTool({ name: "mark_learned", arguments: { ids: [id, "999999"] } }))).toEqual({ learned: [id], already: [], notFound: ["999999"] });
+    expect(parse(await client.callTool({ name: "mark_learned", arguments: { ids: [id] } }))).toMatchObject({ learned: [], already: [id] });
+    expect(parse(await client.callTool({ name: "get_stats", arguments: {} }))).toMatchObject({ cards: 1, queued: 0 });
   });
 
   it("adds sound drills, skipping repeats and malformed sets", async () => {

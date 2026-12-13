@@ -10,6 +10,18 @@ import { OWNER_ID } from "../users.js";
 const card = (korean: string, meaning: string) => ({ korean, meaning, tags: [] as string[] });
 
 describe("SqliteCardStore", () => {
+  it("marks new words as learned: into reviews from the next midnight", async () => {
+    const db = openDb(":memory:");
+    const store = new SqliteCardStore(db, OWNER_ID, "Asia/Seoul");
+    const [water, fire] = await store.insert([card("물", "вода"), card("불", "огонь")], "claude");
+    const now = new Date("2026-12-13T08:00:00Z");
+    expect(await store.markLearned([water!.id, "x", "424242"], now)).toEqual({ learned: [water!.id], already: [], notFound: ["x", "424242"] });
+    expect(await store.markLearned([water!.id], now)).toEqual({ learned: [], already: [water!.id], notFound: [] });
+    const states = db.select().from(reviewStates).where(eq(reviewStates.cardId, Number(water!.id))).all();
+    expect(states.map((s) => s.due.toISOString())).toEqual(Array(3).fill("2026-12-13T15:00:00.000Z"));
+    expect((await store.get(fire!.id))?.queued).toBe(true);
+  });
+
   it("finds existing cards by normalized Korean, ignoring punctuation", async () => {
     const store = new SqliteCardStore(openDb(":memory:"), OWNER_ID);
     const [water] = await store.insert([card("물", "вода")], "claude");
