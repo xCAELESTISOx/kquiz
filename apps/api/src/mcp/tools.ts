@@ -234,6 +234,17 @@ export function createMcpServer(store: CardStore, drills?: DrillStore, sharing?:
   );
 
   server.registerTool(
+    "mark_learned",
+    {
+      title: "Mark as learned",
+      description: `Marks up to ${MAX_CARDS_PER_CALL} new words (cards still waiting to be learned, queued in find_cards) that the user already knows as learned: they skip the app's "Learn" step and enter regular reviews in every mode, first due tomorrow, and count as learned today in the stats. Use it only when the user says they know these words. Returns the ids learned, the ids already in reviews (left as they are) and the ids not found.`,
+      inputSchema: { ids: z.array(z.string().min(1)).min(1).max(MAX_CARDS_PER_CALL) },
+      annotations: { destructiveHint: false, idempotentHint: true },
+    },
+    async ({ ids }) => json(await store.markLearned([...new Set(ids)], new Date())),
+  );
+
+  server.registerTool(
     "link_similar",
     {
       title: "Link similar words",

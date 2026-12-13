@@ -100,6 +100,11 @@ export interface CardStore {
   setRoots(items: { id: string; roots: Root[] }[]): Promise<{ saved: string[]; notFound: string[] }>;
   /** Links or unlinks pairs of the user's cards as similar words; not an edit of either card. */
   linkSimilar(pairs: SimilarPair[]): Promise<SimilarResult>;
+  /**
+   * Marks new words the user already knows as learned: they skip "Learn" and enter reviews due the
+   * next midnight, counted as learned. Cards already in reviews come back as `already`.
+   */
+  markLearned(ids: string[], now: Date): Promise<{ learned: string[]; already: string[]; notFound: string[] }>;
   stats(now: Date): Promise<Stats>;
   weakSounds(limit: number): Promise<WeakSound[]>;
   hardCards(limit: number): Promise<HardCard[]>;
@@ -275,6 +280,22 @@ export class MemoryCardStore implements CardStore {
       }
     }
     return { saved, notFound };
+  }
+
+  async markLearned(ids: string[]) {
+    const learned: string[] = [];
+    const already: string[] = [];
+    const notFound: string[] = [];
+    for (const id of ids) {
+      const card = this.cards.get(id);
+      if (!card) notFound.push(id);
+      else if (!card.queued) already.push(id);
+      else {
+        card.queued = false;
+        learned.push(id);
+      }
+    }
+    return { learned, already, notFound };
   }
 
   async stats(): Promise<Stats> {

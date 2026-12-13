@@ -130,6 +130,7 @@ Tools:
 | `find_cards` | Search by Korean, translation or tag |
 | `update_card` | Edit the fields of one card |
 | `set_roots` | Fill in Sino-Korean roots (hanja) of older cards |
+| `mark_learned` | Mark new words the user already knows as learned: they skip "Learn" and go to reviews from tomorrow |
 | `link_similar` | Link or unlink two easily confused words, with a note |
 | `get_weak_sounds` | Sounds with the highest error rate, so Claude can pick words that train them |
 | `get_leeches` | Cards forgotten again and again, for Claude to rework |
