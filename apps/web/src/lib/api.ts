@@ -404,8 +404,9 @@ export const api = {
   learned: (cardIds: number[], missed: number[]) =>
     request<{ introduced: number[] }>("POST", "/cards/learned", { body: { cardIds, missed }, fallback: (m) => m.learned(cardIds, missed) }),
 
+  /** "Mark as learned": a new word already known skips "Learn" and is reviewed from tomorrow. */
   async introduceCard(id: number) {
-    const res = await request<{ card: Card }>("POST", `/cards/${id}/introduce`, { body: {}, fallback: (m) => ({ card: m.introduce(id) }) });
+    const res = await request<{ card: Card }>("POST", `/cards/${id}/introduce`, { body: {}, fallback: (m) => ({ card: m.markLearned(id) }) });
     rememberCard(id, res.card);
     return res;
   },

@@ -216,7 +216,7 @@ export function CardsScreen({ filter, root }: { filter?: CardFilter; root?: stri
               </a>
               {filter === "queued" && (
                 <button type="button" className="row-action" onClick={() => void introduce(card)}>
-                  To review
+                  Learned
                 </button>
               )}
             </li>
@@ -308,8 +308,8 @@ function PoolNote() {
     <section className="queue-panel" aria-label="New words">
       <p className="queue-panel-title">New words are learned in order</p>
       <p className="muted small">
-        "Learn" on Today takes 5 words at a time from here, top down from the oldest. A learned word moves into review and the next one
-        takes its place. "To review" moves a card there at once, without learning.
+        "Learn" on Today takes a few words at a time from here, top down from the oldest. A learned word moves into review and the next one
+        takes its place. "Learned" marks a word you already know: it skips Learn and comes up for review from tomorrow.
       </p>
     </section>
   );

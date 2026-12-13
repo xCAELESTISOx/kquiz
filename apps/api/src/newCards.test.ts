@@ -223,14 +223,15 @@ describe("new words", () => {
     expect((await t.request("/cards/learned", { body: { cardIds: [] } })).status).toBe(400);
   });
 
-  it("can be pulled in by hand, unlearned", async () => {
+  it("marks a word already known as learned: into reviews tomorrow, counted as learned today", async () => {
     const t = testApp({}, { learnNewWords: false });
     await t.signIn();
     const [a] = fromClaude(t, 2);
-    const pulled = await t.request(`/cards/${a!.id}/introduce`, { body: {} });
-    expect(pulled.json.card.queued).toBe(false);
+    const marked = await t.request(`/cards/${a!.id}/introduce`, { body: {} });
+    expect(marked.json.card.queued).toBe(false);
     expect((await t.request(`/cards/${a!.id}/introduce`, { body: {} })).status).toBe(409);
-    expect((await t.request("/reviews/stats")).json).toMatchObject({ due: { meaning: 1 }, newCards: { queued: 1 } });
+    expect((await t.request("/reviews/stats")).json).toMatchObject({ due: { meaning: 0 }, learned: 1, learnedToday: 1, newCards: { queued: 1 } });
+    expect((await t.request("/stats")).json).toMatchObject({ learned: 1 });
   });
 
   it("keeps paused cards out of reviews and the daily pick", async () => {
