@@ -202,12 +202,12 @@ export function CardScreen({ id }: { id: number }) {
           {card.queued && (
             <div className="queue-note">
               <p>
-                <strong>Queued with new words.</strong>
-                <span className="muted"> It will enter reviews on its own, on its day.</span>
+                <strong>New word.</strong>
+                <span className="muted"> Already know it? Skip Learn and review it from tomorrow.</span>
               </p>
               <button type="button" className="chip-button" disabled={!!busy} onClick={() => void introduce()}>
                 {busy === "introduce" && <Spinner />}
-                Learn now
+                Mark as learned
               </button>
             </div>
           )}

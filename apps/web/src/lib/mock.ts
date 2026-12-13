@@ -314,6 +314,12 @@ export class MockApi {
     return card;
   }
 
+  /** "Mark as learned": into reviews from tomorrow, as a word just learned. */
+  markLearned(id: number): Card {
+    this.learned([id], []);
+    return this.card(id);
+  }
+
   learned(ids: number[], missed: number[]): { introduced: number[] } {
     const introduced: number[] = [];
     const tomorrow = new Date(this.now());

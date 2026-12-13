@@ -6,7 +6,7 @@ import { cardCounts, cardFamily, createCards, deleteCard, getCard, listCards, li
 import { CARD_KINDS, newCardSchema, parseBulk } from "../cards.js";
 import type { Db } from "../db/client.js";
 import { LOG_ID } from "../sessionLogs.js";
-import { answerLearning, introduceEarly, introduceLearned, learningWords, skipLearning } from "../newCards.js";
+import { answerLearning, introduceLearned, learningWords, markLearned, skipLearning } from "../newCards.js";
 import { linkParts } from "../phrases.js";
 import { linkSimilar, similarNoteSchema, unlinkSimilar } from "../similar.js";
 import { isExtraVoice } from "../voices.js";
@@ -199,11 +199,11 @@ export function cardRoutes(db: Db, now: () => Date, timeZone: string) {
     return c.json({ introduced: ids });
   });
 
-  // Pulls a card in from the new words into reviews now, unlearned.
+  // "Mark as learned": a new word already known skips "Learn" and enters reviews as learned.
   app.post("/:id/introduce", (c) => {
     const id = idParam.safeParse(c.req.param("id"));
     const userId = c.get("user").id;
-    const result = id.success ? introduceEarly(db, userId, id.data, now()) : "not_found";
+    const result = id.success ? markLearned(db, userId, id.data, now(), timeZone) : "not_found";
     if (result === "not_found") return c.json({ error: "not_found" }, 404);
     if (result === "not_queued") return c.json({ error: "not_queued" }, 409);
     return c.json({ card: getCard(db, userId, id.data!) });

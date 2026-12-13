@@ -7,7 +7,7 @@
 // for the next from the pool and waits CHECK_AFTER; then, in a later session, it is asked once more
 // from its translation. Right, and it is learned: it enters reviews (FSRS), first due the next day.
 // Wrong, and it goes one step down too: back among the words being learned on the ladder's last
-// step, to be passed in that session and checked again later. The owner can also pull a card in by hand, unlearned.
+// step, to be passed in that session and checked again later. The owner can also mark a word they already know as learned (markLearned).
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import type { Db } from "./db/client.js";
 import { cards, reviewStates, sessionLogs } from "./db/schema.js";
@@ -377,7 +377,27 @@ export function introduceLearned(db: Db, userId: number, ids: number[], shaky: n
   });
 }
 
-/** Pulls one queued card into reviews now, without learning it first. */
+/**
+ * "Mark as learned": a new word the owner already knows skips "Learn" (the pool, the ladder or its
+ * check) and enters reviews as a word learned now, due at the next midnight like any word just
+ * learned, so it counts as learned in Today and Statistics.
+ */
+export function markLearned(db: Db, userId: number, id: number, now: Date, timeZone: string): "learned" | "not_queued" | "not_found" {
+  return db.transaction((tx) => {
+    const row = tx
+      .select({ introducedAt: cards.introducedAt })
+      .from(cards)
+      .where(and(eq(cards.id, id), eq(cards.userId, userId)))
+      .get();
+    if (!row) return "not_found";
+    if (row.introducedAt) return "not_queued";
+    tx.update(cards).set({ learningAt: null, learnStep: 0, learnPassedAt: null }).where(eq(cards.id, id)).run();
+    introduce(tx, [id], "learned", now, nextMidnight(now, timeZone));
+    return "learned";
+  });
+}
+
+/** Pulls one queued card into reviews now, without learning it first (tests and seeding). */
 export function introduceEarly(db: Db, userId: number, id: number, now: Date): "introduced" | "not_queued" | "not_found" {
   return db.transaction((tx) => {
     const row = tx

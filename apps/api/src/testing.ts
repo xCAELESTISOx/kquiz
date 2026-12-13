@@ -6,6 +6,8 @@ import { loadConfig } from "./config.js";
 import { openDb } from "./db/client.js";
 import { createCards } from "./cardStore.js";
 import { introduceEarly } from "./newCards.js";
+import { cards } from "./db/schema.js";
+import { eq } from "drizzle-orm";
 
 export const ORIGIN = "https://kquiz.test";
 export const SETUP_CODE = "setup-code-0123456789";
@@ -82,8 +84,10 @@ export function testApp(env: Record<string, string> = {}, deps: { scorer?: Score
       if (typeof json?.csrfToken === "string") csrfToken = json.csrfToken;
       if (deps.learnNewWords !== false && res.status < 300 && (init.method ?? "POST") === "POST" && (path === "/cards" || path === "/cards/bulk")) {
         const added: { id: number; queued: boolean }[] = json?.card ? [json.card] : (json?.created ?? []);
+        // Into reviews at once, due now, as if pulled in by hand (cards.userId is the card's own).
         for (const card of added) {
-          await request(`/cards/${card.id}/introduce`, { body: {} });
+          const owner = db.select({ userId: cards.userId }).from(cards).where(eq(cards.id, card.id)).get();
+          if (owner) introduceEarly(db, owner.userId, card.id, clock.now);
           card.queued = false;
         }
       }
