@@ -35,10 +35,10 @@ const RETRY_DELAYS_MS = [700, 2000, 5000];
 
 // MP3s are also kept in Cache Storage, so a card heard once plays at once next time, even after
 // the app was closed. The key carries the Korean: when it changes, so does the audio. v2: single
-// words said twice were made again (0025_redo_single_words.sql); a recording still waiting for
+// words said twice were made again (0025_redo_single_words.sql, v3: 0026); a recording still waiting for
 // that comes with no-store and is not kept.
-const AUDIO_CACHE = "kquiz-audio-v2";
-const OLD_AUDIO_CACHES = ["kquiz-audio-v1"];
+const AUDIO_CACHE = "kquiz-audio-v3";
+const OLD_AUDIO_CACHES = ["kquiz-audio-v1", "kquiz-audio-v2"];
 let oldCachesDropped = false;
 const MAX_CACHED = 1500;
 

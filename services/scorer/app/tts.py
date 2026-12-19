@@ -35,6 +35,10 @@ ATTEMPTS = 4
 # while 앉다 and 짧다 have stops that long inside them. With the scoring model at hand the takes are
 # counted by ear instead: the phones it hears are matched against the word once and twice.
 
+# A silence this long between two takes, with the vowels doubled, is a repeat (said_twice): 앞 … 앞
+# came out with 0.26 s between the takes, while one-syllable words have no gap over 0.15 s.
+PAUSE_S = 0.15
+
 # Hears a clip at the given sample rate and returns the phones in it (the scorer's recognizer).
 Listener = Callable[[np.ndarray, int], list[str]]
 
@@ -135,13 +139,24 @@ def distance(a: list[str], b: list[str]) -> int:
     return row[-1]
 
 
-def said_twice(heard: list[str], expected: list[str]) -> bool:
+def vowels(phones: list[str]) -> int:
+    from .phones import VOWEL_PHONES
+
+    nuclei = {p for v in VOWEL_PHONES.values() for p in v}
+    return sum(p in nuclei for p in phones)
+
+
+def said_twice(heard: list[str], expected: list[str], paused: bool = False) -> bool:
     """The phones heard are closer to the word said twice than once (밑 heard as "mimi" ties, and
-    is told apart by its length)."""
+    is told apart by its length), or, across a pause, hold twice the word's vowels: a final stop
+    like the ㅍ of 앞 is barely released, so "앞 … 앞" is heard as "aa", one sound off from the word
+    either way. The pause keeps out a glide heard as a vowel (옆 as "iʌ") or a trailing ㅡ (상)."""
     if not heard or not expected:
         return False
     once, twice = distance(heard, expected), distance(heard, expected * 2)
-    return twice < once or (twice == once and len(heard) > len(expected) * 1.3)
+    if twice < once or (twice == once and len(heard) > len(expected) * 1.3):
+        return True
+    return paused and vowels(heard) >= 2 * max(vowels(expected), 1)
 
 
 def expected_phones(text: str) -> list[str] | None:
@@ -179,11 +194,13 @@ def speak(synth: Synthesizer, text: str, voice: str = DEFAULT_VOICE, listen: Lis
             return to_mp3(audio, rate)
         if listen and expected:
             heard = listen(audio, rate)
-            if not said_twice(heard, expected):
+            paused = len(takes(audio, rate, gap_s=PAUSE_S)) >= 2
+            if not said_twice(heard, expected, paused):
                 off = distance(heard, expected)
                 if off == 0:
                     return to_mp3(audio, rate)
-                if best is None or off < best[0]:
+                # Equally close (앞 is mostly heard as "a"): the shorter take, a doubled one runs long.
+                if best is None or (off, len(audio)) < (best[0], len(best[1])):
                     best = (off, audio)
                 continue
         elif not is_repeat(takes(audio, rate)):
