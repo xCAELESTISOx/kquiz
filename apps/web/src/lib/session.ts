@@ -106,6 +106,22 @@ export function learnTask(card: Card, step: number | "check", hear: boolean): Qu
   return task(card, "write");
 }
 
+/**
+ * "Can't listen now": nothing more is asked by ear this session. A new word's ear step is written from
+ * its translation instead (the same ladder step and taskKey), and reviews heard by ear wait, still
+ * due, for a session where sound can play.
+ */
+export function withoutListening(queue: readonly QueueItem[]): QueueItem[] {
+  return queue.flatMap((i) => {
+    if (i.learn?.kind === "dictation") return [task(i.card, "write")];
+    if (!i.learn && i.mode === "listening") return [];
+    return [i];
+  });
+}
+
+/** A task that needs sound to be answered. */
+export const byEar = (item: QueueItem): boolean => item.learn ? item.learn.kind === "dictation" : item.mode === "listening";
+
 /** At most this many words are met for the first time in any two sessions in a row, "Another round" included (the server says what is left after the last one). */
 export const NEW_PER_SESSION = 2;
 

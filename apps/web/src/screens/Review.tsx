@@ -7,7 +7,7 @@ import { clozeFor } from "../lib/cloze";
 import { useLeechIds } from "../lib/leeches";
 import { everyKind, mixWays, serverModes } from "../lib/mix";
 import { learnKind, vary, type TaskKind } from "../lib/variety";
-import { afterFix, afterIntro, buildable, firstTasks, NEW_PER_SESSION, insertAfter, taskKey, unseen, insertNext, interleave, introTask, LEARN_GAP, learnTask, SESSION_MAX, SESSION_TASKS, onward, toFront, topUp, unfinished, usableSpare, withMistake, withoutMistake } from "../lib/session";
+import { afterFix, afterIntro, buildable, firstTasks, NEW_PER_SESSION, insertAfter, taskKey, unseen, insertNext, interleave, introTask, LEARN_GAP, learnTask, SESSION_MAX, SESSION_TASKS, onward, toFront, topUp, unfinished, usableSpare, withMistake, withoutListening, withoutMistake } from "../lib/session";
 import { prefetchPictures } from "../lib/pictureCache";
 import { navigate } from "../lib/router";
 import { currentLogId, endLog, flushLog, logEvent, logOutcome, logServer, logShown, startLog } from "../lib/sessionLog";
@@ -129,6 +129,11 @@ export function ReviewScreen({
   const newCap = useRef<number | undefined>(undefined);
   // Saying aloud turned off for this session ("Can't speak now" on a new word, or a review switched to options).
   const [silent, setSilent] = useState(false);
+  // "Can't listen now": nothing more by ear this session (session.ts withoutListening). Not in a
+  // listening review, which is all by ear.
+  const deaf = useRef(false);
+  const hearing = useCallback(() => canSpeak() && !deaf.current, []);
+  const mayGoDeaf = !!session || mode === "mixed";
   const extra = !!session && answered >= goal;
   const pending = extra && queue ? unfinished(queue, started, just) : 0;
   // The stretch is over: its goal is reached and its words have done their steps (or it hit
@@ -163,10 +168,12 @@ export function ReviewScreen({
       session ? api.learning(currentLogId()) : { items: [], pool: 0 },
       session ? api.extra(SESSION_TASKS).catch(() => ({ items: [] as QueueItem[] })) : { items: [] as QueueItem[] },
     ]).then(
-      async ([{ items: got }, learning, { items: extras }]) => {
+      async ([{ items: got }, learning, { items: heardExtras }]) => {
+        const extras = deaf.current ? withoutListening(heardExtras) : heardExtras;
         // Another round: a task already asked in this session doesn't come again (a miss in extra
         // practice makes its review due now, for the next session).
-        const all = session ? unseen(got, seen.current) : got;
+        const asked0 = session ? unseen(got, seen.current) : got;
+        const all = deaf.current ? withoutListening(asked0) : asked0;
         // Every picture the session may show, fetched now so none waits on the network later:
         // the words in the queue, then the ones that join from the pool as words are learned.
         void prefetchPictures([
@@ -175,7 +182,7 @@ export function ReviewScreen({
           ...(("upcoming" in learning && learning.upcoming) || []),
         ]);
         newCap.current ??= Math.min(NEW_PER_SESSION, "newLeft" in learning && learning.newLeft !== undefined ? learning.newLeft : NEW_PER_SESSION);
-        const fresh = firstTasks(learning.items, canSpeak(), newCap.current - metNew.current);
+        const fresh = firstTasks(learning.items, hearing(), newCap.current - metNew.current);
         metNew.current += fresh.filter((i) => i.learn?.kind === "intro").length;
         // Look-alikes give the wrong options for picking a word.
         const ids = [
@@ -469,12 +476,12 @@ export function ReviewScreen({
       // Meeting a word is followed at once by tasks on it; a missed pick comes back a few cards on.
       const after =
         kind === "intro"
-          ? [...afterIntro(word, options[word.id] ?? [], { hear: canSpeak(), say: !silent && canSay(word) }), ...rest]
+          ? [...afterIntro(word, options[word.id] ?? [], { hear: hearing(), say: !silent && canSay(word) }), ...rest]
           : kind === "choose" && !ok
             ? insertAfter([item, ...rest], item, LEARN_GAP, kindOf).slice(1)
             : rest;
       const { queue: next, shown } = ahead(
-        typeNext ? insertNext([item, ...after], learnTask(word, 1, canSpeak())).slice(1) : after,
+        typeNext ? insertNext([item, ...after], learnTask(word, 1, hearing())).slice(1) : after,
         started.has(word.id) ? started : new Set(started).add(word.id),
       );
       setQueue(next);
@@ -498,7 +505,7 @@ export function ReviewScreen({
             if (res.status === "climbed" && res.step === 1 && typeNext) return;
             if (res.status === "climbed" || res.status === "missed") {
               // A step already answered in this session waits for the next one.
-              const nextStep = learnTask(word, res.step, canSpeak());
+              const nextStep = learnTask(word, res.step, hearing());
               if (!seen.current.has(taskKey(nextStep))) setQueue((q) => insertAfter(q ?? [], nextStep, LEARN_GAP, kindOf));
             }
             else if (res.status === "passed") {
@@ -520,7 +527,7 @@ export function ReviewScreen({
         )
         .finally(() => setAnswering((n) => n - 1));
     },
-    [queue, item, prepare, count, options, note, silent, fixing, fixed, ahead, started, hush, kindOf],
+    [queue, item, prepare, count, options, note, silent, fixing, fixed, ahead, started, hush, kindOf, hearing],
   );
 
   /**
@@ -554,6 +561,28 @@ export function ReviewScreen({
       )
       .finally(() => setSkipping(false));
   }, [item, skipping, fixing, prepare]);
+
+  /**
+   * "Can't listen now" on a task by ear: it isn't answered, and nothing more is asked by ear this
+   * session. A new word's ear step is written from its translation instead; reviews by ear stay due.
+   */
+  const cantListen = useCallback(() => {
+    if (!item || !queue) return;
+    logOutcome({ result: "skipped", note: "can't listen now" });
+    logEvent("cant-listen", { korean: item.card.korean });
+    deaf.current = true;
+    spare.current = withoutListening(spare.current);
+    setMistakes((m) => withoutListening(m));
+    if (fixing) setFixes((f) => withoutListening(f ?? []));
+    else setQueue(withoutListening(queue));
+    setLast(undefined);
+    void releaseHeldReview();
+    setExit(undefined);
+    setRevealed(false);
+    setStep((n) => n + 1);
+    shownAt.current = performance.now();
+  }, [item, queue, fixing]);
+  const onCantListen = mayGoDeaf ? cantListen : undefined;
 
   /** "Another round": as many answers again; the same queue goes on, or a fresh one if it ran out. */
   const more = useCallback(() => {
@@ -701,7 +730,7 @@ export function ReviewScreen({
       {session && queue && !card && !pause && <div className="review-stage" aria-busy="true" />}
 
       {queue && item?.learn && (
-        <LearnStep key={step} item={item} options={options[item.card.id] ?? []} tiles={tiles[item.card.id]} recorder={recorder} onDone={learned} onSkip={skipWord} />
+        <LearnStep key={step} item={item} options={options[item.card.id] ?? []} tiles={tiles[item.card.id]} recorder={recorder} onDone={learned} onSkip={skipWord} onCantListen={onCantListen} />
       )}
 
       {!learning && queue && item && building && (
@@ -712,10 +741,11 @@ export function ReviewScreen({
           ask={item.mode === "listening" ? "sound" : "meaning"}
           practice={fixing}
           onDone={spoken}
+          onCantListen={onCantListen}
         />
       )}
 
-      {!learning && queue && item && typing && !building && <TypeCard key={step} item={item} ask={typing} practice={fixing} onDone={spoken} />}
+      {!learning && queue && item && typing && !building && <TypeCard key={step} item={item} ask={typing} practice={fixing} onDone={spoken} onCantListen={onCantListen} />}
 
       {!learning && queue && item && speaking && !typing && !building && (quiet.has(item) ? (
         <ChoiceCard
@@ -866,9 +896,16 @@ export function ReviewScreen({
                 ))}
               </div>
             ) : (
-              <button type="button" className="button primary" onClick={reveal}>
-                Show answer
-              </button>
+              <>
+                <button type="button" className="button primary" onClick={reveal}>
+                  Show answer
+                </button>
+                {listening && onCantListen && (
+                  <button type="button" className="chip-button dont-know" onClick={onCantListen}>
+                    Can't listen now
+                  </button>
+                )}
+              </>
             )}
             <p className="review-tip muted small">
               {revealed ? "Swipe right: Good, left: Again" : last && "Swipe right: bring back the previous one"}
@@ -891,6 +928,7 @@ function LearnStep({
   recorder,
   onDone,
   onSkip,
+  onCantListen,
 }: {
   item: QueueItem;
   options: ChoiceOption[];
@@ -900,6 +938,8 @@ function LearnStep({
   onDone: (ok: boolean, quiet?: boolean) => void;
   /** Leaves a word just met for later; another new word comes instead. */
   onSkip?: () => void;
+  /** "Can't listen now": the ear step is written from the translation instead. */
+  onCantListen?: () => void;
 }) {
   const kind = item.learn!.kind;
   const { card } = item;
@@ -916,9 +956,9 @@ function LearnStep({
       />
     );
   if (card.kind === "phrase")
-    return <PhraseCard item={item} tiles={tiles} ask={kind === "dictation" ? "sound" : "meaning"} practice onDone={(r) => onDone(r !== "again")} />;
+    return <PhraseCard item={item} tiles={tiles} ask={kind === "dictation" ? "sound" : "meaning"} practice onDone={(r) => onDone(r !== "again")} onCantListen={onCantListen} />;
   if (kind === "build") return <BuildCard card={card} options={options} onDone={onDone} />;
-  return <TypeCard item={item} ask={kind === "dictation" ? "sound" : "meaning"} practice onDone={(r) => onDone(r === "good")} />;
+  return <TypeCard item={item} ask={kind === "dictation" ? "sound" : "meaning"} practice onDone={(r) => onDone(r === "good")} onCantListen={onCantListen} />;
 }
 
 /**
