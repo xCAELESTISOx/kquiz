@@ -147,6 +147,26 @@ def test_speak_does_not_listen_to_sentences():
     assert ear.calls == 0
 
 
+def test_duration_cap_is_for_single_words():
+    assert tts.duration_cap("책") == tts.MAX_SYLLABLE_S
+    assert tts.duration_cap("딱딱하다") == 4 * tts.MAX_SYLLABLE_S
+    assert tts.duration_cap("책을 읽습니다.") is None
+
+
+def test_capped_durations_shorten_only_what_is_too_long():
+    class Predictor:
+        def run(self, outputs, feeds):
+            return [np.array([1.34], dtype=np.float32), "rest"]
+
+    capped = tts.CappedDurations(Predictor(), speed=0.7)
+    assert capped.run(None, {})[0][0] == pytest.approx(1.34)
+    capped.cap = 1.2
+    duration, rest = capped.run(None, {})
+    assert duration[0] == pytest.approx(1.2 * 0.7) and rest == "rest"
+    capped.cap = 5.0
+    assert capped.run(None, {})[0][0] == pytest.approx(1.34)
+
+
 def test_speak_leaves_pauses_in_sentences():
     synth = RepeatingSynth(repeats=99)
     assert duration(tts.speak(synth, "옷을 샀습니다.", "M1")) > 0.9
