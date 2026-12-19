@@ -49,6 +49,40 @@ class Synthesizer(Protocol):
     def synthesize(self, text: str, voice: str) -> np.ndarray: ...
 
 
+# The root of the doubled words: Supertonic's duration predictor gives any single word about 1.9 s
+# at speed 0.7, while one syllable takes 0.25 s to say, and the model now and then fills the spare
+# time with a second take (책 … 책, 앞 … 앞: 20 of 160 one-syllable takes). Capped at 1.2 s per
+# syllable there was none in 320 takes, none came out silent, and Whisper read them as well as
+# before; at 1.0 s and less the model starts to mumble or stay silent.
+MAX_SYLLABLE_S = 1.2
+
+
+def syllables(text: str) -> int:
+    return sum("\uac00" <= c <= "\ud7a3" for c in text)
+
+
+def duration_cap(text: str) -> float | None:
+    """The longest a single word may last, in seconds; None leaves sentences as predicted."""
+    n = syllables(text)
+    return MAX_SYLLABLE_S * n if n and is_single_word(text) else None
+
+
+class CappedDurations:
+    """Wraps the duration predictor's ONNX session, so a capped prediction reaches the model."""
+
+    def __init__(self, session, speed: float):
+        self._session = session
+        self._speed = speed
+        self.cap: float | None = None
+
+    def run(self, outputs, feeds):
+        duration, *rest = self._session.run(outputs, feeds)
+        if self.cap is not None:
+            # The model divides the prediction by the speed afterwards.
+            duration = np.minimum(duration, np.float32(self.cap * self._speed))
+        return [duration, *rest]
+
+
 class SupertonicSynthesizer:
     """Loads the ONNX model on first use; it downloads into SUPERTONIC_CACHE_DIR once."""
 
@@ -58,12 +92,18 @@ class SupertonicSynthesizer:
         self._tts = TTS(intra_op_num_threads=threads, inter_op_num_threads=1)
         self.sample_rate = self._tts.sample_rate
         self._styles: dict = {}
+        self._durations = CappedDurations(self._tts.model.dp_ort, SPEED)
+        self._tts.model.dp_ort = self._durations
 
     def synthesize(self, text: str, voice: str) -> np.ndarray:
         style = self._styles.get(voice)
         if style is None:
             style = self._styles[voice] = self._tts.get_voice_style(voice)
-        wav, _ = self._tts.synthesize(text, voice_style=style, lang="ko", total_steps=STEPS, speed=SPEED)
+        self._durations.cap = duration_cap(text)
+        try:
+            wav, _ = self._tts.synthesize(text, voice_style=style, lang="ko", total_steps=STEPS, speed=SPEED)
+        finally:
+            self._durations.cap = None
         return np.asarray(wav, dtype=np.float32).reshape(-1)
 
 
