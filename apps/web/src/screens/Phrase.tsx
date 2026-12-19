@@ -27,6 +27,7 @@ export function PhraseCard({
   ask,
   practice,
   onDone,
+  onCantListen,
 }: {
   item: QueueItem;
   tiles: PhraseTiles | undefined;
@@ -34,6 +35,8 @@ export function PhraseCard({
   /** "Learn": nothing is sent, the schedule and the stats stay as they were. */
   practice?: boolean;
   onDone: (rating: RatingName) => void;
+  /** "Can't listen now", offered when built by ear: the session asks nothing more by ear. */
+  onCantListen?: () => void;
 }) {
   const { card } = item;
   const set = useMemo(() => tiles ?? fallbackTiles(card), [tiles, card]);
@@ -242,6 +245,11 @@ export function PhraseCard({
                 Check
               </button>
             </div>
+            {ask === "sound" && onCantListen && (
+              <button type="button" className="chip-button dont-know phrase-cant-listen" onClick={onCantListen}>
+                Can't listen now
+              </button>
+            )}
           </>
         )}
       </footer>

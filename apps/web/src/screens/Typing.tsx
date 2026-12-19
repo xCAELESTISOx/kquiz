@@ -37,12 +37,15 @@ export function TypeCard({
   cloze,
   onDone,
   practice,
+  onCantListen,
 }: {
   item: QueueItem;
   ask: TypeAsk;
   cloze?: Cloze;
   onDone: (rating: RatingName) => void;
   practice?: boolean;
+  /** "Can't listen now", offered when typed by ear: the session asks nothing more by ear. */
+  onCantListen?: () => void;
 }) {
   const { card } = item;
   const [text, setText] = useState("");
@@ -207,9 +210,16 @@ export function TypeCard({
             <button type="submit" className="button primary" disabled={!text.trim()}>
               Check
             </button>
-            <button type="button" className="chip-button dont-know" onClick={() => finish("")}>
-              Don't know
-            </button>
+            <div className="speech-skips">
+              <button type="button" className="chip-button dont-know" onClick={() => finish("")}>
+                Don't know
+              </button>
+              {ask === "sound" && onCantListen && (
+                <button type="button" className="chip-button dont-know" onClick={onCantListen}>
+                  Can't listen now
+                </button>
+              )}
+            </div>
           </>
         )}
       </form>

@@ -183,6 +183,11 @@
   color: var(--text-muted);
 }
 
+.phrase-cant-listen {
+  align-self: center;
+  color: var(--text-muted);
+}
+
 /* ---------- Pieces of a phrase, glossed ---------- */
 
 .parts {

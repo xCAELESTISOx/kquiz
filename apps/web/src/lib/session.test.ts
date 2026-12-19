@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { afterFix, afterIntro, buildable, firstTasks, taskKey, unseen, insertAfter, insertNext, interleave, learnTask, onward, toFront, unfinished, withMistake, withoutMistake, topUp, usableSpare, EXTRA_AT_ONCE } from "./session";
+import { afterFix, afterIntro, buildable, firstTasks, taskKey, unseen, insertAfter, insertNext, interleave, learnTask, onward, toFront, unfinished, withMistake, withoutMistake, topUp, usableSpare, EXTRA_AT_ONCE, withoutListening } from "./session";
 import type { Card, QueueItem } from "./types";
 
 const card = (id: number) => ({ id, korean: `단어${id}`, meaning: `слово ${id}` }) as Card;
@@ -209,5 +209,16 @@ describe("extra practice when a session runs short", () => {
     const seen = new Set([taskKey(review(1, "meaning")), taskKey(review(3))]);
     expect(usableSpare([review(2)], spare, seen).map((i) => i.card.id)).toEqual([4, 5]);
     expect(topUp([review(2)], spare, 0, 15, seen).queue.map((i) => i.card.id)).toEqual([2, 4, 5]);
+  });
+});
+
+describe("can't listen now", () => {
+  const review = (id: number, mode: QueueItem["mode"]) => ({ card: card(id), mode, due: "", state: 2, reps: 3, lapses: 0 }) as QueueItem;
+
+  it("writes a new word's ear step from its translation and leaves reviews by ear for later", () => {
+    const out = withoutListening([learnTask(card(1), 1, true), review(2, "listening"), review(3, "meaning"), review(4, "speech")]);
+    expect(out.map((i) => `${i.card.id}:${i.learn?.kind ?? i.mode}`)).toEqual(["1:write", "3:meaning", "4:speech"]);
+    // Still the same task: typed once a session.
+    expect(taskKey(out[0]!)).toBe(taskKey(learnTask(card(1), 1, true)));
   });
 });
