@@ -113,6 +113,13 @@ def test_said_twice_tells_a_repeat_from_a_slip():
     assert not tts.said_twice(["tɕʰ", "e"], chaek)
     assert not tts.said_twice(["t͈ɕ", "a", "l", "p", "t͈", "t͈", "a"], ["t͈ɕ", "a", "l", "t͈", "a"])  # 짧다
     assert not tts.said_twice([], chaek)
+    # 앞 앞 with the ㅍ unreleased: one sound off from the word once and from it twice alike.
+    assert tts.said_twice(["a", "a"], ["a", "p"], paused=True)
+    assert tts.said_twice(["a", "m", "a"], ["a", "p"], paused=True)
+    assert not tts.said_twice(["a", "a"], ["a", "p"])
+    assert not tts.said_twice(["i", "ʌ"], ["jʌ", "p"])  # 옆 with its glide heard as a vowel
+    assert not tts.said_twice(["a"], ["a", "p"])
+    assert not tts.said_twice(["a", "n", "t͈", "a"], ["a", "n", "t͈", "a"])  # 앉다
 
 
 def test_speak_listens_for_a_word_said_twice_even_with_a_short_pause():
