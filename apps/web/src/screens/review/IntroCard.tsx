@@ -11,9 +11,10 @@ import "../../ui/learn.css";
 
 /**
  * The whole card at once, heard first: the word is met before anything is asked about it. `onSkip`
- * offers, quietly, to leave this word for later and meet another instead.
+ * offers, quietly, to leave this word for later and meet another instead; `onNoNew`, to meet no new
+ * words at all this session.
  */
-export function IntroCard({ card, onDone, onSkip }: { card: Card; onDone: () => void; onSkip?: () => void }) {
+export function IntroCard({ card, onDone, onSkip, onNoNew }: { card: Card; onDone: () => void; onSkip?: () => void; onNoNew?: () => void }) {
   const families = useFamily(card);
   useEffect(() => {
     if (canSpeak()) speak(card);
@@ -54,12 +55,21 @@ export function IntroCard({ card, onDone, onSkip }: { card: Card; onDone: () => 
         <button type="button" className="button primary" onClick={onDone}>
           Got it, next
         </button>
-        <p className="review-tip muted small">Listen a couple of times and read the example aloud</p>
-        {onSkip && (
-          <button type="button" className="link-button skip-word" onClick={onSkip}>
-            Not now, another word
-          </button>
+        {(onSkip || onNoNew) && (
+          <div className="skip-word">
+            {onSkip && (
+              <button type="button" className="chip-button" onClick={onSkip}>
+                Another word
+              </button>
+            )}
+            {onNoNew && (
+              <button type="button" className="chip-button" onClick={onNoNew}>
+                No new words this time
+              </button>
+            )}
+          </div>
         )}
+        <p className="review-tip muted small">Listen a couple of times and read the example aloud</p>
       </footer>
     </>
   );

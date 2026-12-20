@@ -19,6 +19,7 @@ export function LearnStep({
   recorder,
   onDone,
   onSkip,
+  onNoNew,
   onCantListen,
 }: {
   item: QueueItem;
@@ -29,12 +30,13 @@ export function LearnStep({
   onDone: (ok: boolean, quiet?: boolean) => void;
   /** Leaves a word just met for later; another new word comes instead. */
   onSkip?: () => void;
+  onNoNew?: () => void;
   /** "Can't listen now": the ear step is written from the translation instead. */
   onCantListen?: () => void;
 }) {
   const kind = item.learn!.kind;
   const { card } = item;
-  if (kind === "intro") return <IntroCard card={card} onDone={() => onDone(true)} onSkip={onSkip} />;
+  if (kind === "intro") return <IntroCard card={card} onDone={() => onDone(true)} onSkip={onSkip} onNoNew={onNoNew} />;
   if (kind === "choose") return <ChoiceCard item={item} options={options} practice instant onDone={(r) => onDone(r !== "again")} />;
   if (kind === "aloud")
     return (

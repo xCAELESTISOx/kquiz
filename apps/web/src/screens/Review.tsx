@@ -24,7 +24,7 @@ import {
   type Event,
   type Machine,
 } from "../lib/sessionMachine";
-import { currentLogId, endLog, flushLog, logEvent, logOutcome, logServer, logShown, startLog } from "../lib/sessionLog";
+import { currentLogId, endLog, flushLog, logEvent, logNotMet, logOutcome, logServer, logShown, startLog } from "../lib/sessionLog";
 import { canSpeak, preloadSpeech, speak } from "../lib/speech";
 import { builds, taskWay } from "../lib/taskWay";
 import type { Card, ChoiceOption, GroupFilter, MixKind, PhraseTiles, QueueItem, QueueMode, RatingName, WordSkills } from "../lib/types";
@@ -395,6 +395,19 @@ export function ReviewScreen({
   }, [item, skipping, fixing, prepare, dispatch, advance]);
 
   /**
+   * "No new words this session" on a word as it is met: it and the new words queued after it wait,
+   * first in line, for the next session (the server stops counting it as met), and none joins this
+   * one. The words already begun go on.
+   */
+  const noNew = useCallback(() => {
+    if (!item || item.learn?.kind !== "intro" || fixing) return;
+    logOutcome({ result: "skipped", note: "no new words" });
+    logEvent("no-new", { korean: item.card.korean });
+    logNotMet(item.card.id);
+    advance(dispatch({ type: "noNew" }));
+  }, [item, fixing, dispatch, advance]);
+
+  /**
    * "Can't listen now" on a task by ear: it isn't answered, and nothing more is asked by ear this
    * session. A new word's ear step is written from its translation instead; reviews by ear stay due.
    */
@@ -542,7 +555,7 @@ export function ReviewScreen({
       {session && queue && !card && !pause && <div className="review-stage" aria-busy="true" />}
 
       {queue && item?.learn && (
-        <LearnStep key={step} item={item} options={options[item.card.id] ?? []} tiles={tiles[item.card.id]} recorder={recorder} onDone={learned} onSkip={skipWord} onCantListen={onCantListen} />
+        <LearnStep key={step} item={item} options={options[item.card.id] ?? []} tiles={tiles[item.card.id]} recorder={recorder} onDone={learned} onSkip={skipWord} onNoNew={noNew} onCantListen={onCantListen} />
       )}
 
       {!learning && queue && item && building && (
