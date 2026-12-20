@@ -28,8 +28,8 @@ const server = createServer({
   db,
   config,
   setupCode,
-  mcpRedirectUris: process.env.MCP_REDIRECT_URIS?.split(",").map((uri) => uri.trim()),
-  mcpAllowLoopback: process.env.MCP_ALLOW_LOOPBACK !== "0",
+  mcpRedirectUris: config.mcpRedirectUris,
+  mcpAllowLoopback: config.mcpAllowLoopback,
 });
 
 // Reference audio for new and changed cards, made by the scorer in the background.
@@ -37,8 +37,6 @@ audioWorker(db, httpSpeaker(config.scorerUrl)).start();
 // Personal FSRS weights once a mode has enough reviews; FSRS defaults until then.
 optimizerWorker(db, config.timeZone).start();
 
-const port = Number(process.env.PORT ?? 8787);
-// Bound to localhost: only Caddy on the same host may reach the API.
-serve({ fetch: server.fetch, port, hostname: process.env.HOST ?? "127.0.0.1" }, (info) => {
+serve({ fetch: server.fetch, port: config.port, hostname: config.host }, (info) => {
   console.log(`api listening on http://${info.address}:${info.port}`);
 });
