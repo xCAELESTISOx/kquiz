@@ -137,7 +137,7 @@ export function groupQueue(
     for (const row of rows) byId.set(row.card.id, [...(byId.get(row.card.id) ?? []), row]);
     const items = picked.flatMap(({ id }) => (byId.get(id) ?? []).map(toQueueItem));
     withVoices(tx, items);
-    withSimilar(tx as unknown as Db, userId, items.map((i) => i.card));
+    withSimilar(tx, userId, items.map((i) => i.card));
     return { items: isMixed(mode) ? spreadCards(items, random) : items, total: matched.length };
   });
 }

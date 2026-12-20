@@ -23,6 +23,7 @@ import {
   requireSession,
   type AuthVariables,
 } from "./sessions.js";
+import { invalid, jsonBody } from "../http.js";
 
 /** The parts of @simplewebauthn/server we use; swapped for fakes in tests. */
 export type WebAuthn = Pick<
@@ -145,7 +146,7 @@ export function authRoutes({ db, config, setupCode, webauthn = simpleWebAuthn, n
   };
 
   app.post("/register/options", async (c) => {
-    const body = registerBody.safeParse(await c.req.json().catch(() => ({})));
+    const body = registerBody.safeParse(await jsonBody(c, {}));
     const who = body.success ? registrant(c, body.data) : undefined;
     if (!who) return c.json({ error: "forbidden" }, 403);
     // A new member gets their handle now; verify stores the same one with the account.
@@ -168,11 +169,11 @@ export function authRoutes({ db, config, setupCode, webauthn = simpleWebAuthn, n
   });
 
   app.post("/register/verify", async (c) => {
-    const raw = await c.req.json().catch(() => null);
+    const raw = await jsonBody(c);
     const body = registerBody
       .extend({ name: z.string().trim().max(60).optional(), response: responseSchema })
       .safeParse(raw);
-    if (!body.success) return c.json({ error: "invalid_request" }, 400);
+    if (!body.success) return invalid(c);
     const allowed = registrant(c, body.data);
     if (!allowed) return c.json({ error: "forbidden" }, 403);
     const response = body.data.response as unknown as RegistrationResponseJSON;
@@ -244,8 +245,8 @@ export function authRoutes({ db, config, setupCode, webauthn = simpleWebAuthn, n
   });
 
   app.post("/login/verify", async (c) => {
-    const body = z.object({ response: responseSchema }).safeParse(await c.req.json().catch(() => null));
-    if (!body.success) return c.json({ error: "invalid_request" }, 400);
+    const body = z.object({ response: responseSchema }).safeParse(await jsonBody(c));
+    if (!body.success) return invalid(c);
     const response = body.data.response as unknown as AuthenticationResponseJSON;
     const challenge = consumeChallenge(response.response.clientDataJSON, "login")?.challenge;
     if (!challenge) return c.json({ error: "challenge_expired" }, 400);

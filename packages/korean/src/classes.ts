@@ -4,22 +4,25 @@
 
 import { lastSyllable } from "./hangul.js";
 
-export type ConjClass =
-  | "regular"
-  | "b" // ㅂ → 우: 춥다 → 추워요
-  | "b-o" // ㅂ → 오: 돕다 → 도와요
-  | "d" // ㄷ → ㄹ: 듣다 → 들어요
-  | "s" // ㅅ drops: 짓다 → 지어요
-  | "h" // ㅎ drops, vowel → ㅐ: 그렇다 → 그래요
-  | "reu" // 르 → ㄹㄹ: 모르다 → 몰라요
-  | "reo" // + 러: 이르다 (arrive) → 이르러요
-  | "u" // ㅜ drops: 푸다 → 퍼요
-  | "l" // ㄹ drops before ㄴ ㅂ ㅅ: 살다 → 사는, 삽니다
-  | "eu" // ㅡ drops: 쓰다 → 써요
-  | "ha"; // 하다 → 해요
+export const CONJ_CLASSES = [
+  "regular",
+  "b", // ㅂ → 우: 춥다 → 추워요
+  "b-o", // ㅂ → 오: 돕다 → 도와요
+  "d", // ㄷ → ㄹ: 듣다 → 들어요
+  "s", // ㅅ drops: 짓다 → 지어요
+  "h", // ㅎ drops, vowel → ㅐ: 그렇다 → 그래요
+  "reu", // 르 → ㄹㄹ: 모르다 → 몰라요
+  "reo", // + 러: 이르다 (arrive) → 이르러요
+  "u", // ㅜ drops: 푸다 → 퍼요
+  "l", // ㄹ drops before ㄴ ㅂ ㅅ: 살다 → 사는, 삽니다
+  "eu", // ㅡ drops: 쓰다 → 써요
+  "ha", // 하다 → 해요
+] as const;
+export type ConjClass = (typeof CONJ_CLASSES)[number];
 
 /** noun: the construction goes on a noun with particles (-을/를 앞두고, -에 따르면). */
-export type Pos = "verb" | "adjective" | "copula" | "noun";
+export const POSES = ["verb", "adjective", "copula", "noun"] as const;
+export type Pos = (typeof POSES)[number];
 
 /** Words that are irregular in a way the spelling doesn't show. */
 const LISTED: Record<string, ConjClass> = {};

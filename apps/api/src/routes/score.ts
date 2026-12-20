@@ -8,6 +8,7 @@ import { suggestSpeechRating } from "../review.js";
 import { ScorerError, type Scorer, type ScorerFailure } from "../scorer.js";
 import { clientIp, limits, rateLimit } from "../security/rateLimit.js";
 import { checkScoreQuota } from "../users.js";
+import { invalid } from "../http.js";
 
 // docs/PLAN.md §7: 10 s of 16 kHz mono 16-bit PCM is 320 KB, so 1 MB leaves room for 48 kHz from other clients.
 export const MAX_RECORDING_BYTES = 1_000_000;
@@ -30,7 +31,7 @@ export function scoreRoutes(db: Db, scorer: Scorer, now: () => Date) {
     const query = z
       .object({ cardId: z.coerce.number().int().positive(), practice: z.literal("1").optional() })
       .safeParse(c.req.query());
-    if (!query.success) return c.json({ error: "invalid_request", issues: query.error.issues }, 400);
+    if (!query.success) return invalid(c, query.error);
     const userId = c.get("user").id;
     const card = getCard(db, userId, query.data.cardId);
     if (!card) return c.json({ error: "not_found" }, 404);

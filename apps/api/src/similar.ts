@@ -4,7 +4,7 @@
 // isn't counted as a mistake: the app says which word that was and asks for the other one.
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
-import type { Db } from "./db/client.js";
+import type { Db, Tx } from "./db/client.js";
 import { cards, similarWords } from "./db/schema.js";
 
 export const MAX_SIMILAR = 8;
@@ -54,7 +54,7 @@ export function similarFor(db: Db, userId: number, ids: number[]): Map<number, S
 }
 
 /** Fills in `similar` on cards that came from the database. Returns the same array. */
-export function withSimilar<T extends { id: number; similar: SimilarWord[] }>(db: Db, userId: number, list: T[]): T[] {
+export function withSimilar<T extends { id: number; similar: SimilarWord[] }>(db: Db | Tx, userId: number, list: T[]): T[] {
   const found = similarFor(db, userId, list.map((c) => c.id));
   for (const card of list) card.similar = found.get(card.id) ?? [];
   return list;

@@ -1,11 +1,11 @@
-import type { Context, MiddlewareHandler } from "hono";
+import type { Context, Env, MiddlewareHandler } from "hono";
 
-export type RateLimitOptions = {
+export type RateLimitOptions<E extends Env = Env> = {
   /** Requests allowed per window. */
   limit: number;
   windowMs: number;
   /** Bucket for the request; requests with the same key share the limit. */
-  key: (c: Context) => string;
+  key: (c: Context<E>) => string;
   /** Hard cap on tracked keys, so a flood of spoofed keys can't exhaust memory. */
   maxKeys?: number;
   now?: () => number;
@@ -17,7 +17,7 @@ type Bucket = { count: number; resetAt: number };
  * Fixed-window limiter kept in memory. The API runs as one process on one server,
  * so there is nothing to share between instances.
  */
-export function rateLimit(options: RateLimitOptions): MiddlewareHandler {
+export function rateLimit<E extends Env = Env>(options: RateLimitOptions<E>): MiddlewareHandler<E> {
   const { limit, windowMs, key, maxKeys = 10_000, now = Date.now } = options;
   const buckets = new Map<string, Bucket>();
 

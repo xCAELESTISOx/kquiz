@@ -1,12 +1,12 @@
 import { timingSafeEqual } from "node:crypto";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-import { Hono, type Context, type MiddlewareHandler } from "hono";
+import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { html } from "hono/html";
 import { secureHeaders } from "hono/secure-headers";
 import { z } from "zod";
 import { randomToken, sha256, type Grant, type OAuthClient, type OAuthStore } from "./oauth-store.js";
-import { rateLimit } from "./rate-limit.js";
+import { rateLimit } from "../security/rateLimit.js";
 import type { CardStore, DrillStore, GrammarStore, PictureStore, SessionLogStore, SharingStore } from "./store.js";
 import { createMcpServer } from "./tools.js";
 
@@ -133,7 +133,7 @@ export function createMcpApp(options: McpAppOptions) {
 
   // Dynamic Client Registration (RFC 7591). Only Claude's callbacks and loopback ones are accepted
   // and the number of clients is capped, so registering cannot grow the database or point codes elsewhere.
-  app.post("/oauth/register", rateLimit(10, 60 * 60_000, now), async (c) => {
+  app.post("/oauth/register", rateLimit({ limit: 10, windowMs: 60 * 60_000, key: () => "all", now }), async (c) => {
     const parsed = registration.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return oauthError(c, "invalid_client_metadata", z.prettifyError(parsed.error));
     const meta = parsed.data;
@@ -271,7 +271,7 @@ export function createMcpApp(options: McpAppOptions) {
     });
   }
 
-  app.post("/oauth/token", rateLimit(30, 60_000, now), async (c) => {
+  app.post("/oauth/token", rateLimit({ limit: 30, windowMs: 60_000, key: () => "all", now }), async (c) => {
     const body = await c.req.parseBody();
     const client = await authenticateClient(c, body);
     if (!client) return oauthError(c, "invalid_client", "Unknown client or wrong secret", 401);
@@ -328,13 +328,7 @@ export function createMcpApp(options: McpAppOptions) {
 
   // Token check comes before the limit, so strangers cannot use up anyone's quota; one limit per
   // person, so a friend's busy Claude doesn't use up the owner's.
-  const mcpLimits = new Map<number, ReturnType<typeof rateLimit>>();
-  const mcpLimit: MiddlewareHandler<{ Variables: { grant: Grant } }> = (c, next) => {
-    const userId = c.get("grant").userId;
-    let limit = mcpLimits.get(userId);
-    if (!limit) mcpLimits.set(userId, (limit = rateLimit(60, 60_000, now)));
-    return limit(c, next);
-  };
+  const mcpLimit = rateLimit<{ Variables: { grant: Grant } }>({ limit: 60, windowMs: 60_000, key: (c) => String(c.get("grant").userId), now });
   app.use("/mcp", async (c, next) => {
     const token = c.req.header("authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1];
     const grant = token ? await oauth.findGrantByAccess(sha256(token)) : null;
