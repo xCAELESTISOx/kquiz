@@ -1,86 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { CardImage, pictureHelps } from "../ui/CardImage";
-import { api, submitReview } from "../lib/api";
+import { submitReview } from "../lib/api";
 import { logAnswer } from "../lib/sessionLog";
 import { useLeechIds } from "../lib/leeches";
-import { groupHash } from "../lib/router";
 import { arranged, choiceRating, REVEAL_MS } from "../lib/choice";
-import { canSpeak, preloadSpeech, speak } from "../lib/speech";
-import type { ChoiceOption, GroupFilter, QueueItem, RatingName, SimilarWord } from "../lib/types";
+import { canSpeak, speak } from "../lib/speech";
+import type { ChoiceOption, QueueItem, RatingName, SimilarWord } from "../lib/types";
 import { SpeakerIcon } from "../ui/icons";
 import { LeechBadge } from "../ui/LeechBadge";
 import { SimilarList, SimilarNudge } from "../ui/Similar";
 import { afterNudge } from "../lib/similar";
 import "../ui/practice.css";
-import { Finished } from "../ui/Finished";
-import { QueueHeader } from "../ui/QueueHeader";
-import { useEscapeHome } from "../ui/useEscapeHome";
-
-/**
- * The quiet alternative to saying the word aloud: the translation is shown, pick the Korean among a few
- * of your own look-alike words. It reviews the same "speech" schedule, so on the subway the day's
- * words can be done here and at home out loud. The rating follows from the pick. With a group, the
- * cards picked on the cards screen come instead of the day's queue.
- */
-export function ChoiceScreen({ group }: { group?: GroupFilter }) {
-  const [queue, setQueue] = useState<QueueItem[]>();
-  const [options, setOptions] = useState<Record<number, ChoiceOption[]>>({});
-  const [total, setTotal] = useState(0);
-  const [done, setDone] = useState(0);
-  const [step, setStep] = useState(0);
-  const [error, setError] = useState<string>();
-
-  useEffect(() => {
-    document.title = "Choose · KQuiz";
-    (group ? api.group("speech", group) : api.queue("speech"))
-      .then(async ({ items }) => {
-        const { options } = items.length ? await api.choices(items.map((i) => i.card.id)) : { options: {} };
-        setOptions(options);
-        setQueue(items);
-        setTotal(items.length);
-      })
-      .catch((e: Error) => setError(e.message));
-  }, []);
-
-  const item = queue?.[0];
-
-  useEffect(() => {
-    if (queue) preloadSpeech(...queue.slice(0, 3).map((i) => i.card));
-  }, [queue]);
-
-  useEscapeHome();
-
-  const next = useCallback((rating: RatingName) => {
-    const again = rating === "again";
-    setQueue((q) => (q ? (again ? [...q.slice(1), q[0]!] : q.slice(1)) : q));
-    if (!again) setDone((n) => n + 1);
-    setStep((n) => n + 1);
-  }, []);
-
-  const progress = total ? Math.min(done / total, 1) : 0;
-
-  return (
-    <main className="review choice">
-      <QueueHeader closeLabel="Finish" progress={progress} count={`${Math.min(done, total)} / ${total}`} now={done} max={total} />
-
-      <div aria-live="polite">{error && <p className="notice notice-error">{error}</p>}</div>
-
-      {!queue && !error && <div className="review-stage" aria-busy="true" />}
-
-      {queue && !item && <Finished>{done ? `Words chosen: ${done}. That's all for today.` : "Nothing to review right now."}</Finished>}
-
-      {item && (
-        <ChoiceCard
-          key={step}
-          item={item}
-          options={options[item.card.id] ?? []}
-          onDone={next}
-          aloud={<a href={group ? groupHash("speech", group) : "#/speech"}>record your voice</a>}
-        />
-      )}
-    </main>
-  );
-}
 
 /** Picked when the word isn't known at all: counts as a wrong pick and shows the right one. */
 const DONT_KNOW = -1;

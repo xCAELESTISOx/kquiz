@@ -6,9 +6,7 @@ import { AddScreen } from "./screens/Add";
 import { LearnScreen } from "./screens/Learn";
 import { CardScreen } from "./screens/Card";
 import { CardsScreen } from "./screens/Cards";
-import { ChoiceScreen } from "./screens/Choice";
 import { ReviewScreen } from "./screens/Review";
-import { SpeechScreen } from "./screens/Speech";
 import { TodayScreen } from "./screens/Today";
 import { TabBar } from "./ui/TabBar";
 
@@ -58,8 +56,9 @@ export function App() {
   if (route === "session") return <ReviewScreen key="session" mode="mixed" all session />;
   if (route === "grammar") return <Lazy><GrammarScreen /></Lazy>;
   if (route === "mix") return <ReviewScreen key={`mixed${groupKey}${all ? ":all" : ""}`} mode="mixed" group={group} all={all} />;
-  if (route === "speech") return <SpeechScreen key={`speech${groupKey}`} group={group} />;
-  if (route === "choose") return <ChoiceScreen key={`choose${groupKey}`} group={group} />;
+  // The speech schedule one way only: said aloud, or picked from options.
+  if (route === "speech") return <ReviewScreen key={`speech${groupKey}`} mode="mixed" only="aloud" group={group} />;
+  if (route === "choose") return <ReviewScreen key={`choose${groupKey}`} mode="mixed" only="choice" group={group} />;
   if (route === "shadow") return <Lazy><ShadowingScreen /></Lazy>;
   if (route === "sounds") return <Lazy><SoundsScreen /></Lazy>;
 

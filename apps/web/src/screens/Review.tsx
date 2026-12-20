@@ -4,6 +4,7 @@ import { clozeFor } from "../lib/cloze";
 import { useLeechIds } from "../lib/leeches";
 import { everyKind, serverModes } from "../lib/mix";
 import { prefetchPictures } from "../lib/pictureCache";
+import { wordsWord } from "../lib/plural";
 import { canRecord, type Recorder } from "../lib/recorder";
 import { SESSION_TASKS } from "../lib/session";
 import {
@@ -66,6 +67,7 @@ export function ReviewScreen({
   group,
   all,
   session,
+  only,
 }: {
   mode: Extract<QueueMode, "meaning" | "listening" | "mixed">;
   group?: GroupFilter;
@@ -73,6 +75,8 @@ export function ReviewScreen({
   all?: boolean;
   /** "Learn": a stretch of new words and reviews together, SESSION_TASKS answers at a time. */
   session?: boolean;
+  /** Mixed, one way only: the speech schedule said aloud ("Aloud") or picked from options ("Choose from options"). */
+  only?: "aloud" | "choice";
 }) {
   // Where the session stands (lib/sessionMachine.ts). The ref is the latest state, read by the
   // handlers so a tap acts on what is on screen and plays the next card inside itself.
@@ -103,7 +107,9 @@ export function ReviewScreen({
   optionsRef.current = options;
   const canPick = useCallback((id: number) => (optionsRef.current[id]?.length ?? 0) > 0, []);
   // A mixed session starts once its kinds are picked.
-  const [kinds, setKinds] = useState<ReadonlySet<MixKind> | undefined>(() => (all ? everyKind(group?.kind === "phrase") : undefined));
+  const [kinds, setKinds] = useState<ReadonlySet<MixKind> | undefined>(() =>
+    only ? new Set([only]) : all ? everyKind(group?.kind === "phrase") : undefined,
+  );
   // "Can't listen now" is offered where reviews come in other ways too, not in a listening review, which is all by ear.
   const mayGoDeaf = !!session || mode === "mixed";
 
@@ -117,20 +123,26 @@ export function ReviewScreen({
 
   // Every session keeps a log for Claude to look into (lib/sessionLog.ts); its id is copied by a long press.
   useEffect(() => {
-    startLog(session ? "learn" : `${group ? "group " : ""}${mode}`);
+    startLog(session ? "learn" : `${group ? "group " : ""}${only === "aloud" ? "speech" : only === "choice" ? "choose" : mode}`);
     return endLog;
   }, []);
   const [showId, setShowId] = useState(false);
   const longPress = useLongPress(() => setShowId(true));
 
   useEffect(() => {
-    document.title = session
-      ? "Learn · KQuiz"
-      : mode === "mixed"
-        ? "Mixed · KQuiz"
-        : mode === "listening"
-          ? "Listening · KQuiz"
-          : "Review · KQuiz";
+    document.title = `${
+      session
+        ? "Learn"
+        : only === "aloud"
+          ? "Pronunciation"
+          : only === "choice"
+            ? "Choose"
+            : mode === "mixed"
+              ? "Mixed"
+              : mode === "listening"
+                ? "Listening"
+                : "Review"
+    } · KQuiz`;
     if (mode === "mixed" && !kinds) return;
     const modes = kinds && serverModes(kinds);
     // Left (or loaded again, as React does in development) before the answer came: it is dropped.
@@ -164,7 +176,7 @@ export function ReviewScreen({
         ]);
         // A single-mode session asks every item its own way.
         if (!live) return;
-        const round = planRound(machine.current!, start, { kinds: kinds ?? new Set([mode as MixKind]), record: canRecord(), options, skills });
+        const round = planRound(machine.current!, start, { kinds: kinds ?? new Set([mode as MixKind]), record: canRecord() || only === "aloud", options, skills });
         markExtra([...round.queue, ...round.spare]);
         const phrases = roundPhrases(round);
         const { tiles } = phrases.length
@@ -459,7 +471,7 @@ export function ReviewScreen({
   return (
     <main className="review">
       <QueueHeader
-        closeLabel={mode === "listening" ? "End listening practice" : "End review"}
+        closeLabel={mode === "listening" ? "End listening practice" : only ? "End practice" : "End review"}
         progress={progress}
         count={session ? (pause ? "" : fixing ? `${right} / ${mistakes.length}` : counted) : mode !== "mixed" || kinds ? `${Math.min(done, total)} / ${total}` : ""}
         now={done}
@@ -499,7 +511,17 @@ export function ReviewScreen({
       {summary && <SessionDone {...learnt} onMore={more} empty={exhausted(m)} press={longPress} />}
 
       {!session && queue && !card && (
-        <Finished press={longPress}>{done ? `Cards reviewed: ${done}. That's all for today.` : "Nothing to review right now."}</Finished>
+        <Finished press={longPress}>
+          {!done
+            ? only === "aloud"
+              ? "Nothing to practise right now."
+              : "Nothing to review right now."
+            : only === "aloud"
+              ? `You said ${done} ${wordsWord(done)}. That's all for today.`
+              : only === "choice"
+                ? `Words chosen: ${done}. That's all for today.`
+                : `Cards reviewed: ${done}. That's all for today.`}
+        </Finished>
       )}
 
       {showId && <SessionId onClose={() => setShowId(false)} />}
