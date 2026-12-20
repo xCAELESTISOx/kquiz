@@ -245,3 +245,35 @@ describe("migration 0026 (single words made again, 앞 … 앞)", () => {
     rmSync(dir, { recursive: true });
   });
 });
+
+describe("migration 0027 (met_session)", () => {
+  it("marks the words the kept logs showed as new, except ones put off with Not now", () => {
+    const dir = mkdtempSync(join(tmpdir(), "kquiz-0027-"));
+    const sqlite = new Database(join(dir, "kquiz.db"));
+    migrateUpTo(sqlite, dir, 26);
+    const card = (id: number, introduced = "null") =>
+      `insert into cards (id, user_id, korean, korean_key, meaning, examples, tags, speakable, source, created_at, updated_at, introduced_at)
+         values (${id}, 1, 'w${id}', 'w${id}', 'm', '[]', '[]', 1, 'claude', 1, 1, ${introduced});`;
+    const intro = (id: number, end = '"result":"right","answers":[]') => `{"card":{"id":${id}},"learn":"intro",${end}}`;
+    const log = (id: string, at: number, screen: string, tasks: string[]) =>
+      `insert into session_logs (id, user_id, started_at, updated_at, data) values ('${id}', 1, ${at}, ${at}, '{"screen":"${screen}","tasks":[${tasks.join(",")}],"events":[]}');`;
+    sqlite.exec(`
+      insert or ignore into users (id, name, role, webauthn_id, created_at) values (1, 'owner', 'owner', 'x', 1);
+      ${card(1)} ${card(2)} ${card(3)} ${card(4, "5")}
+      ${log("AAAAA2", 10, "learn", [intro(1), intro(2)])}
+      ${log("BBBBB2", 20, "learn", [intro(2), intro(3, '"result":"skipped","answers":[{"note":"not now"}]'), intro(4)])}
+      ${log("CCCCC2", 30, "meaning", [])}
+    `);
+    migrateUpTo(sqlite, dir, 27);
+    const met = sqlite.prepare("select id, met_session m from cards order by id").all();
+    // 2 was met again later; 3 was put off; 4 is learned already.
+    expect(met).toEqual([{ id: 1, m: "AAAAA2" }, { id: 2, m: "BBBBB2" }, { id: 3, m: null }, { id: 4, m: null }]);
+    expect(sqlite.prepare("select id, screen, tasks from session_logs order by id").all()).toEqual([
+      { id: "AAAAA2", screen: "learn", tasks: 2 },
+      { id: "BBBBB2", screen: "learn", tasks: 3 },
+      { id: "CCCCC2", screen: "meaning", tasks: 0 },
+    ]);
+    sqlite.close();
+    rmSync(dir, { recursive: true });
+  });
+});

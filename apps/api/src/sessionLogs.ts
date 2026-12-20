@@ -21,30 +21,53 @@ export const sessionLogSchema = z.object({
   client: z.string().max(300).optional(),
   tasks: z.array(loose).max(MAX_TASKS),
   events: z.array(loose).max(MAX_TASKS),
+  /**
+   * Where `tasks` and `events` start in the log: the app sends only what changed since its last save
+   * (a task changes until it is answered and the server's word on it is in). Left out, from the start.
+   */
+  from: z.number().int().min(0).max(MAX_TASKS).optional(),
+  eventsFrom: z.number().int().min(0).max(MAX_TASKS).optional(),
 });
 
 export type SessionLogInput = z.infer<typeof sessionLogSchema>;
 
-export interface SessionLog extends SessionLogInput {
+export interface SessionLog extends Omit<SessionLogInput, "from" | "eventsFrom"> {
   id: string;
   updatedAt: string;
 }
 
 /**
- * Saves the whole log of a session, as it stands so far (the app sends it again as it grows).
- * False when the id is already someone else's.
+ * `saved` with how many tasks and events the log holds now; `gap` when the part sent starts past
+ * the end of what is kept (an earlier save was lost), with what is kept, for the app to send again
+ * from there; `not_yours` when the id is someone else's.
  */
-export function saveSessionLog(db: Db, userId: number, id: string, log: SessionLogInput, now: Date): boolean {
-  return db.transaction((tx) => {
-    const existing = tx.select({ userId: sessionLogs.userId }).from(sessionLogs).where(eq(sessionLogs.id, id)).get();
-    if (existing && existing.userId !== userId) return false;
-    const row = { startedAt: new Date(log.startedAt), updatedAt: now, data: log as unknown as Record<string, unknown> };
+export type SaveResult = { status: "saved" | "gap"; tasks: number; events: number } | { status: "not_yours" };
+
+/**
+ * Saves a session's log as it stands so far: the app sends the part that changed since its last
+ * save (`from`, `eventsFrom`), or all of it. Only the tasks sent are indexed again.
+ */
+export function saveSessionLog(db: Db, userId: number, id: string, log: SessionLogInput, now: Date): SaveResult {
+  return db.transaction((tx): SaveResult => {
+    const existing = tx.select({ userId: sessionLogs.userId, data: sessionLogs.data }).from(sessionLogs).where(eq(sessionLogs.id, id)).get();
+    if (existing && existing.userId !== userId) return { status: "not_yours" };
+    const kept = (existing?.data ?? {}) as { tasks?: unknown[]; events?: unknown[] };
+    const keptTasks = kept.tasks ?? [];
+    const keptEvents = kept.events ?? [];
+    const from = log.from ?? 0;
+    const eventsFrom = log.eventsFrom ?? 0;
+    if (from > keptTasks.length || eventsFrom > keptEvents.length)
+      return { status: "gap", tasks: keptTasks.length, events: keptEvents.length };
+    const tasks = [...keptTasks.slice(0, from), ...log.tasks].slice(0, MAX_TASKS) as Record<string, unknown>[];
+    const events = [...keptEvents.slice(0, eventsFrom), ...log.events].slice(0, MAX_TASKS) as Record<string, unknown>[];
+    const data = { startedAt: log.startedAt, screen: log.screen, ...(log.client ? { client: log.client } : {}), tasks, events };
+    const row = { startedAt: new Date(log.startedAt), updatedAt: now, data, screen: log.screen, tasks: tasks.length };
     tx.insert(sessionLogs)
       .values({ id, userId, ...row })
       .onConflictDoUpdate({ target: sessionLogs.id, set: row })
       .run();
     // Kept on after the log itself is dropped below, for the stats.
-    indexSessionTasks(tx, userId, id, log.tasks);
+    indexSessionTasks(tx, userId, id, tasks.slice(from), from);
     const keep = tx
       .select({ id: sessionLogs.id })
       .from(sessionLogs)
@@ -56,7 +79,7 @@ export function saveSessionLog(db: Db, userId: number, id: string, log: SessionL
     tx.delete(sessionLogs)
       .where(and(eq(sessionLogs.userId, userId), notInArray(sessionLogs.id, keep)))
       .run();
-    return true;
+    return { status: "saved", tasks: tasks.length, events: events.length };
   });
 }
 
