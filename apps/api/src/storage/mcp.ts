@@ -18,7 +18,8 @@ import { markLearned } from "../newCards.js";
 import { listSessionLogs, recentSessionLogs, sessionLog } from "../sessionLogs.js";
 import { addDrills, listDrills } from "../practice.js";
 import { getStats } from "../reviewStore.js";
-import { statsOverview, zoneOffset } from "../statsStore.js";
+import { forecastDays, retentionByMode, reviewStreak } from "../statsStore.js";
+import { dayGrid } from "../time.js";
 import { addGrammar, findGrammar, linkSimilarGrammar, updateGrammar } from "../grammar.js";
 
 export type StoredCard = NewCard & {
@@ -57,29 +58,6 @@ function toStoredCard(card: CardDto): StoredCard {
     createdAt: card.createdAt,
     updatedAt: card.updatedAt,
   };
-}
-
-/** Consecutive days with at least one review, ending today or yesterday (UTC). */
-export function streakDays(db: Db, userId: number, now: Date): number {
-  const days = db
-    .selectDistinct({ day: sql<number>`cast(${reviewLog.reviewedAt} / 86400000 as integer)` })
-    .from(reviewLog)
-    .innerJoin(cards, eq(cards.id, reviewLog.cardId))
-    .where(eq(cards.userId, userId))
-    .orderBy(desc(sql`1`))
-    .limit(3660)
-    .all()
-    .map((row) => row.day);
-  const today = Math.floor(now.getTime() / 86_400_000);
-  let expected = days[0] === today ? today : today - 1;
-  let streak = 0;
-  for (const day of days) {
-    if (day > expected) continue;
-    if (day !== expected) break;
-    streak += 1;
-    expected -= 1;
-  }
-  return streak;
 }
 
 /** One user's cards, for the connector that user approved. */
@@ -209,13 +187,13 @@ export class SqliteCardStore implements CardStore {
 
   async stats(now: Date) {
     const stats = getStats(this.db, this.userId, now, this.timeZone);
-    const overview = statsOverview(this.db, this.userId, now, zoneOffset(this.timeZone, now));
+    const grid = dayGrid(now, this.timeZone);
     const dueNext7Days: Record<string, number> = {};
-    for (const { due } of overview.forecast.slice(0, 7)) {
+    for (const { due } of forecastDays(this.db, this.userId, now, grid).slice(0, 7)) {
       for (const [mode, n] of Object.entries(due)) dueNext7Days[mode] = (dueNext7Days[mode] ?? 0) + n;
     }
     const retention30d = Object.fromEntries(
-      Object.entries(overview.retention).map(([mode, r]) => [mode, r.reviews ? Math.round((r.recalled / r.reviews) * 100) / 100 : null]),
+      Object.entries(retentionByMode(this.db, this.userId, now)).map(([mode, r]) => [mode, r.reviews ? Math.round((r.recalled / r.reviews) * 100) / 100 : null]),
     );
     return {
       cards: stats.cards,
@@ -223,7 +201,7 @@ export class SqliteCardStore implements CardStore {
       dueSpeech: stats.due.speech,
       dueListening: stats.due.listening,
       queued: stats.newCards.queued,
-      streakDays: streakDays(this.db, this.userId, now),
+      streakDays: reviewStreak(this.db, this.userId, grid).current,
       dueNext7Days,
       retention30d,
     };
