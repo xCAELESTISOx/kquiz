@@ -1,4 +1,5 @@
 // Shapes of the REST contract with apps/api (see apps/api/README.md).
+import type { Skill } from "@kquiz/contract";
 
 /** Meaning: Hangul → translation. Speech: say it aloud. Listening: hear it with no text → translation. */
 export type ReviewMode = "meaning" | "speech" | "listening";
@@ -320,7 +321,7 @@ export interface WordScore {
 }
 
 /** What a kind of task trains (apps/api taskStats.ts). */
-export type Skill = "recall" | "choose" | "build" | "write" | "dictation" | "speak" | "listen";
+export type { Skill };
 
 /** One word's answers per skill, each weighted by how fresh it is (GET /api/reviews/word-skills). */
 export type WordSkills = Partial<Record<Skill, { answers: number; missed: number }>>;
