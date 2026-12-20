@@ -1,0 +1,11 @@
+{
+  "$schema": "https://unpkg.com/knip@5/schema.json",
+  "workspaces": {
+    "apps/api": { "entry": ["src/**/*.test.ts"], "project": ["src/**/*.ts"] },
+    "apps/web": { "entry": ["src/**/*.test.ts", "public/*.js"], "project": ["src/**/*.{ts,tsx}"] },
+    "packages/korean": { "entry": ["src/**/*.test.ts"], "project": ["src/**/*.ts"] },
+    "packages/contract": { "project": ["src/**/*.ts"] }
+  },
+  "ignoreExportsUsedInFile": true,
+  "include": ["files", "dependencies", "devDependencies", "unlisted", "unresolved", "exports", "duplicates"]
+}

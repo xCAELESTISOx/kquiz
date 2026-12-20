@@ -120,9 +120,6 @@ export function withoutListening(queue: readonly QueueItem[]): QueueItem[] {
   });
 }
 
-/** A task that needs sound to be answered. */
-export const byEar = (item: QueueItem): boolean => item.learn ? item.learn.kind === "dictation" : item.mode === "listening";
-
 /** At most this many words are met for the first time in any two sessions in a row, "Another round" included (the server says what is left after the last one). */
 export { NEW_PER_SESSION };
 
