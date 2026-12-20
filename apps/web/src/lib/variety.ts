@@ -56,6 +56,30 @@ export function vary(items: readonly QueueItem[], kindOf: (item: QueueItem) => T
     }
     out.push(reviews.splice(best, 1)[0]!);
   }
+  return apart(out);
+}
+
+/**
+ * A review right after a task on the same word moves to the nearest place where neither neighbour is
+ * that word. Choosing place by place, the last reviews left can all be one word's (its other modes,
+ * each put off while the word was close by), and then they ran in a row at the end.
+ */
+function apart(items: QueueItem[]): QueueItem[] {
+  const out = [...items];
+  for (let i = 1; i < out.length; i++) {
+    const item = out[i]!;
+    if (item.learn || out[i - 1]!.card.id !== item.card.id) continue;
+    const rest = [...out.slice(0, i), ...out.slice(i + 1)];
+    const fits = (at: number) =>
+      (at === 0 || rest[at - 1]!.card.id !== item.card.id) && (at === rest.length || rest[at]!.card.id !== item.card.id) &&
+      // Not between a new word's tasks, which keep their order.
+      !(rest[at - 1]?.learn && rest[at]?.learn && rest[at - 1]!.card.id === rest[at]!.card.id);
+    const places = rest.map((_, at) => at).concat(rest.length).filter(fits);
+    if (!places.length) continue;
+    const at = places.reduce((a, b) => (Math.abs(b - i) < Math.abs(a - i) ? b : a));
+    out.splice(0, out.length, ...rest.slice(0, at), item, ...rest.slice(at));
+    i = 0;
+  }
   return out;
 }
 

@@ -1,8 +1,7 @@
 import { wordsWord } from "../../lib/plural";
+import type { Learnt } from "../../lib/sessionMachine";
 import type { LongPress } from "../../ui/SessionId";
 
-/** What the summary counts: new words by where they got to, reviews, and extra practice. */
-export type Learnt = "met" | "climbed" | "learned" | "reviewed" | "practiced";
 
 /** The end of a session's stretch: where its words got to, in words, and "Another round" for another. */
 export function SessionDone({
