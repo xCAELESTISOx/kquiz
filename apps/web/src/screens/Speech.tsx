@@ -7,20 +7,15 @@ import { clozeFor } from "../lib/cloze";
 import { useLeechIds } from "../lib/leeches";
 import { describeErrors, segments, verdict } from "../lib/pronunciation";
 import { canRecord, MAX_SECONDS, Recorder, RecorderFailure, type RecorderError } from "../lib/recorder";
-import { wordsWord } from "../lib/plural";
-import { groupHash } from "../lib/router";
 import { useIntonation } from "../lib/practice";
-import { canSpeak, preloadSpeech, speak } from "../lib/speech";
-import type { Card, GroupFilter, QueueItem, RatingName, ScoreResult } from "../lib/types";
+import { canSpeak, speak } from "../lib/speech";
+import type { Card, QueueItem, RatingName, ScoreResult } from "../lib/types";
 import { HiddenTranslation } from "../ui/HiddenTranslation";
 import { LeechBadge } from "../ui/LeechBadge";
 import { MicIcon, PlayIcon, RetryIcon, SpeakerIcon, StopIcon } from "../ui/icons";
 import { IntonationChart } from "../ui/IntonationChart";
 import { useCountUp } from "../ui/motion";
 import { useFamily, WordFamily } from "../ui/WordFamily";
-import { Finished } from "../ui/Finished";
-import { QueueHeader } from "../ui/QueueHeader";
-import { useEscapeHome } from "../ui/useEscapeHome";
 import { RATINGS } from "../ui/ratings";
 
 
@@ -46,67 +41,6 @@ function scoreError(error: unknown): string {
     default:
       return error.message;
   }
-}
-
-/** With a group, the cards picked on the cards screen come instead of the day's queue. */
-export function SpeechScreen({ group }: { group?: GroupFilter }) {
-  const [queue, setQueue] = useState<QueueItem[]>();
-  const [total, setTotal] = useState(0);
-  const [done, setDone] = useState(0);
-  const [step, setStep] = useState(0);
-  const [error, setError] = useState<string>();
-  const recorder = useRef<Recorder>(undefined);
-
-  useEffect(() => {
-    document.title = "Pronunciation · KQuiz";
-    (group ? api.group("speech", group) : api.queue("speech")).then(
-      ({ items }) => {
-        setQueue(items);
-        setTotal(items.length);
-      },
-      (e: Error) => setError(e.message),
-    );
-    return () => recorder.current?.close();
-  }, []);
-
-  const item = queue?.[0];
-
-  // The next few too, so their audio is ready by the time they come up.
-  useEffect(() => {
-    if (queue) preloadSpeech(...queue.slice(0, 3).map((i) => i.card));
-  }, [queue]);
-
-  useEscapeHome();
-
-  const rated = useCallback((rating: RatingName) => {
-    setQueue((q) => (q ? (rating === "again" ? [...q.slice(1), q[0]!] : q.slice(1)) : q));
-    if (rating !== "again") setDone((n) => n + 1);
-    setStep((n) => n + 1);
-  }, []);
-
-  const progress = total ? Math.min(done / total, 1) : 0;
-
-  return (
-    <main className="review speech">
-      <QueueHeader closeLabel="End practice" progress={progress} count={`${Math.min(done, total)} / ${total}`} now={done} max={total} />
-
-      <div aria-live="polite">{error && <p className="notice notice-error">{error}</p>}</div>
-
-      {!queue && !error && <div className="review-stage" aria-busy="true" />}
-
-      {queue && !item && <Finished>{done ? `You said ${done} ${wordsWord(done)}. That's all for today.` : "Nothing to practise right now."}</Finished>}
-
-      {item && (
-        <SpeechCard
-          key={step}
-          item={item}
-          recorder={recorder}
-          onRated={rated}
-          quiet={<a href={group ? groupHash("choose", group) : "#/choose"}>Choose from options</a>}
-        />
-      )}
-    </main>
-  );
 }
 
 /**
