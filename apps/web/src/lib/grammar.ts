@@ -1,6 +1,7 @@
 // Grammar mode, in the app: what a session asks and how each task is built. Forms come from the
 // conjugation rules (@kquiz/korean), so any sentence can be asked in any task, and wrong options
 // are mistakes a learner really makes (듣어야, 들아야), not stored strings.
+import { ACTIVE_POINTS } from "@kquiz/contract";
 import { build, check, conjClass, mistakes, rule, shuffled, type Final, type Pos } from "@kquiz/korean";
 
 export interface GrammarSlot {
@@ -53,13 +54,12 @@ export interface GrammarTask {
   phase: GrammarPhase;
 }
 
-/** The ladder, as the server counts it (apps/api grammar.ts LADDER_USE / LADDER_RECOGNIZE). */
+/** The ladder, as long as the server counts it (LADDER_USE / LADDER_RECOGNIZE in @kquiz/contract; grammar.test.ts checks). */
 export const LADDER: Record<GrammarPoint["goal"], GrammarTaskKind[]> = {
   use: ["understand", "choose", "build", "type"],
   recognize: ["understand", "choose"],
 };
-/** Constructions on the ladder at once (apps/api ACTIVE_POINTS). */
-export const ACTIVE_POINTS = 2;
+export { ACTIVE_POINTS };
 export const SESSION_TASKS = 15;
 
 const needsSlot = (kind: GrammarTask["kind"]) => kind === "choose" || kind === "build" || kind === "type";

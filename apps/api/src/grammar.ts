@@ -4,6 +4,7 @@
 // a check from memory, and then has its own FSRS schedule. Sentences keep only a slot — the
 // dictionary form and how it ends — and the app builds the form by rule (@kquiz/korean), so a
 // review can use any sentence, and wrong options are real mistakes, not stored ones.
+import { ACTIVE_POINTS, LADDER_RECOGNIZE, LADDER_USE } from "@kquiz/contract";
 import { build, type Final, type Pos } from "@kquiz/korean";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -12,12 +13,8 @@ import { grammarAnswers, grammarPoints, grammarSentences, grammarSimilar, gramma
 import { getFsrsSetup, schedulerFor } from "./fsrs.js";
 import { applyRating, fromStateRow, newReviewState, toStateRow, type RatingName, type ReviewMode } from "./review.js";
 
-/** Tasks a construction for speaking climbs: understand, pick the form, build, type the form. */
-export const LADDER_USE = 4;
-/** One only read (news style): understand, pick the form. */
-export const LADDER_RECOGNIZE = 2;
-/** How many constructions are on the ladder at once. Grammar is heavier than a word. */
-export const ACTIVE_POINTS = 2;
+// Ladder lengths and how many constructions are on it at once (grammar is heavier than a word): @kquiz/contract.
+export { ACTIVE_POINTS, LADDER_RECOGNIZE, LADDER_USE };
 export const CHECK_AFTER = 3 * 3_600_000;
 export const MAX_SENTENCES = 20;
 export const MIN_SENTENCES = 4;
