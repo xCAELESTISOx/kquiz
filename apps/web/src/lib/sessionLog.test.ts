@@ -62,4 +62,29 @@ describe("session log", () => {
     expect(sent).toHaveLength(1);
     endLog();
   });
+
+  it("notes how long the page froze while a task was on screen", async () => {
+    vi.useFakeTimers();
+    let now = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    startLog("learn");
+    logShown(1, item(1), "choice", "main");
+    // Ticks on time, then one 600 ms late: the main thread was busy.
+    for (const step of [250, 250, 850, 250]) {
+      now += step;
+      vi.advanceTimersByTime(250);
+    }
+    logOutcome({ rating: "good" });
+    logShown(2, item(2), "choice", "main");
+    now += 250;
+    vi.advanceTimersByTime(250);
+    logOutcome({ rating: "good" });
+    endLog();
+    await flushLog();
+    const tasks = sent.at(-1)!.body.tasks;
+    expect(tasks[0]!.stall).toEqual({ max: 600, total: 600 });
+    expect(tasks[1]!.stall).toBeUndefined();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
 });

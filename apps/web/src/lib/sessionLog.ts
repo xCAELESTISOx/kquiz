@@ -1,4 +1,5 @@
 import { request } from "./api";
+import { wasHiddenSince } from "./resume";
 import type { QueueItem } from "./types";
 
 /**
@@ -38,6 +39,8 @@ interface Task {
   rating?: string;
   ms?: number;
   server?: string;
+  /** The page froze while the task was on screen: the longest freeze and all of them, in ms (over 100 ms only). */
+  stall?: { max: number; total: number };
 }
 
 interface Log {
@@ -58,6 +61,36 @@ let log: Log | undefined;
 let current: { task: Task; key: number; shownAt: number } | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
 
+// Freezes of the page, for "the app lags": a timer that should tick every TICK_MS and comes late
+// tells how long the main thread was busy. Off screen timers stop, so that time doesn't count.
+const TICK_MS = 250;
+const STALL_MS = 100;
+let ticker: ReturnType<typeof setInterval> | undefined;
+let lastTick = 0;
+let lastTickAt = 0;
+let stall = { max: 0, total: 0 };
+
+function tick() {
+  const now = performance.now();
+  const late = now - lastTick - TICK_MS;
+  const away = wasHiddenSince(lastTickAt);
+  lastTick = now;
+  lastTickAt = Date.now();
+  if (away || late < STALL_MS) return;
+  stall.max = Math.max(stall.max, Math.round(late));
+  stall.total += Math.round(late);
+}
+
+function watchStalls(on: boolean) {
+  clearInterval(ticker);
+  ticker = undefined;
+  stall = { max: 0, total: 0 };
+  if (!on) return;
+  lastTick = performance.now();
+  lastTickAt = Date.now();
+  ticker = setInterval(tick, TICK_MS);
+}
+
 function newId(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(6));
   return [...bytes].map((b) => ALPHABET[b % ALPHABET.length]).join("");
@@ -68,6 +101,7 @@ export function startLog(screen: string): string {
   void flushLog();
   log = { id: newId(), startedAt: new Date().toISOString(), screen, client: navigator.userAgent.slice(0, 300), tasks: [], events: [] };
   current = undefined;
+  watchStalls(true);
   logEvent("start");
   return log.id;
 }
@@ -80,6 +114,7 @@ export function endLog(): void {
   void flushLog();
   log = undefined;
   current = undefined;
+  watchStalls(false);
 }
 
 export const currentLogId = (): string | undefined => log?.id;
@@ -104,6 +139,7 @@ export function logShown(key: number, item: QueueItem, task: string, phase: "mai
   };
   if (log.tasks.length < MAX_TASKS) log.tasks.push(entry);
   current = { task: entry, key, shownAt: performance.now() };
+  stall = { max: 0, total: 0 };
 }
 
 /** What the user gave on the task on screen; each try adds one. */
@@ -120,6 +156,7 @@ export function logOutcome(outcome: { result?: Task["result"]; ok?: boolean; rat
   if (outcome.rating) task.rating = outcome.rating;
   if (outcome.note) task.answers.push({ note: outcome.note });
   task.ms = Math.round(performance.now() - current.shownAt);
+  if (stall.max) task.stall = { ...stall };
   save();
   return task.n;
 }

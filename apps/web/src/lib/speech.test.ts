@@ -4,6 +4,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 class FakeAudio extends EventTarget {
   static plays: { src: string }[] = [];
   static nextPlay: (() => Promise<void>)[] = [];
+  static made = 0;
+  constructor() {
+    super();
+    FakeAudio.made++;
+  }
   paused = true;
   preload = "";
   currentTime = 0;
@@ -41,6 +46,7 @@ async function load(fetch: (url: string) => Promise<Response>) {
   vi.resetModules();
   FakeAudio.plays = [];
   FakeAudio.nextPlay = [];
+  FakeAudio.made = 0;
   const system = vi.fn();
   vi.stubGlobal("Audio", FakeAudio);
   vi.stubGlobal("fetch", vi.fn(fetch));
@@ -90,6 +96,17 @@ describe("speak", () => {
     await flush();
     expect(FakeAudio.plays).toEqual([{ src: "blob:clip" }]);
     expect(system).not.toHaveBeenCalled();
+  });
+
+  it("plays every card through one element, so iOS doesn't pile up a player per card", async () => {
+    const { speak, preloadSpeech } = await load(async () => mp3());
+    const cards = Array.from({ length: 30 }, (_, i) => ({ id: i + 1, korean: `물${i}` }));
+    for (const c of cards) preloadSpeech(c, { ...c, voice: "M1" });
+    await flush();
+    for (const c of cards) speak(c);
+    await flush();
+    expect(FakeAudio.plays).toHaveLength(30);
+    expect(FakeAudio.made).toBe(1);
   });
 
   it("stays silent when its play was cut short by the next one", async () => {

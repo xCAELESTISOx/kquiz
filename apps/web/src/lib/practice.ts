@@ -1,7 +1,7 @@
 // Shadowing and sound drills (apps/api/src/routes/practice.ts). Neither touches the review schedule.
 import { useEffect, useState } from "react";
 import { request } from "./api";
-import { resume, shortClip } from "./audioSession";
+import { release, resume, shortClip } from "./audioSession";
 import { pickVoice } from "./voices";
 import { compareIntonation, loadReference, resampleTo, wavSamples, type IntonationComparison } from "./intonation";
 
@@ -106,9 +106,10 @@ function player(url: string): HTMLAudioElement {
     audio = shortClip(new Audio(url));
     audio.preload = "auto";
     players.set(url, audio);
-    // A short session touches a few dozen clips at most; drop the oldest beyond that.
-    for (const key of players.keys()) {
-      if (players.size <= 40) break;
+    // Each element with a source is a player of its own on iOS: keep the few recent ones, free the rest.
+    for (const [key, old] of players) {
+      if (players.size <= 10) break;
+      release(old);
       players.delete(key);
     }
   }
