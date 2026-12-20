@@ -1,7 +1,4 @@
-import { shownPronunciation } from "../lib/korean";
-import { CardImage, pictureHelps } from "../ui/CardImage";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject, type PointerEvent, type ReactNode } from "react";
-import { wordsWord } from "../lib/plural";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, holdReview, isConnectionError, markExtra, releaseHeldReview, takeBackReview } from "../lib/api";
 import { clozeFor } from "../lib/cloze";
 import { useLeechIds } from "../lib/leeches";
@@ -9,38 +6,28 @@ import { everyKind, mixWays, serverModes } from "../lib/mix";
 import { learnKind, vary, type TaskKind } from "../lib/variety";
 import { afterFix, afterIntro, buildable, firstTasks, NEW_PER_SESSION, insertAfter, taskKey, unseen, insertNext, interleave, introTask, LEARN_GAP, learnTask, SESSION_MAX, SESSION_TASKS, onward, toFront, topUp, unfinished, usableSpare, withMistake, withoutListening, withoutMistake } from "../lib/session";
 import { prefetchPictures } from "../lib/pictureCache";
-import { navigate } from "../lib/router";
 import { currentLogId, endLog, flushLog, logEvent, logOutcome, logServer, logShown, startLog } from "../lib/sessionLog";
-import { SessionId, useLongPress, type LongPress } from "../ui/SessionId";
+import { SessionId, useLongPress } from "../ui/SessionId";
 import { canRecord, type Recorder } from "../lib/recorder";
 import { canSpeak, preloadSpeech, speak } from "../lib/speech";
 import { forgetVoice, heard } from "../lib/voices";
 import type { Card, ChoiceOption, GroupFilter, MixKind, PhraseTiles, QueueItem, QueueMode, RatingName, WordSkills } from "../lib/types";
-import { CloseIcon, SpeakerIcon, UndoIcon } from "../ui/icons";
-import { LeechBadge } from "../ui/LeechBadge";
-import { useGlide } from "../ui/motion";
-import { CardNotes } from "../ui/CardNotes";
-import { useFamily, WordFamily } from "../ui/WordFamily";
+import { UndoIcon } from "../ui/icons";
+import { Finished } from "../ui/Finished";
+import { QueueHeader } from "../ui/QueueHeader";
+import { RATINGS } from "../ui/ratings";
+import { useEscapeHome } from "../ui/useEscapeHome";
 import { ChoiceCard } from "./Choice";
-import { BuildCard, IntroCard } from "./Learn";
 import { MixSetup } from "./MixSetup";
 import { PhraseCard } from "./Phrase";
-import { PhraseParts, RegisterBadge } from "../ui/PhraseParts";
 import { SpeechCard } from "./Speech";
 import { TypeCard, type TypeAsk } from "./Typing";
+import { FixIntro } from "./review/FixIntro";
+import { canSay, LearnStep } from "./review/LearnStep";
+import { RecallCard, type Exit } from "./review/RecallCard";
+import { SessionDone, type Learnt } from "./review/SessionDone";
 import "../ui/learn.css";
 import "../ui/today.css";
-
-const RATINGS: { name: RatingName; label: string; key: string }[] = [
-  { name: "again", label: "Again", key: "1" },
-  { name: "hard", label: "Hard", key: "2" },
-  { name: "good", label: "Good", key: "3" },
-  { name: "easy", label: "Easy", key: "4" },
-];
-
-const SWIPE_THRESHOLD = 90;
-
-type Swipe = RatingName | "back";
 
 /**
  * Meaning: the Hangul is shown, recall the translation. Listening: only the card's recording plays,
@@ -76,7 +63,7 @@ export function ReviewScreen({
   const [step, setStep] = useState(0);
   const [error, setError] = useState<string>();
   // The card just graded, drawn once more on its way out. Purely decorative: the next card is live at once.
-  const [exit, setExit] = useState<{ step: number; rating: RatingName; card: Card }>();
+  const [exit, setExit] = useState<Exit>();
   // The last rating and the session as it was before it, for going back to that card.
   const [last, setLast] = useState<{ reviewId: string; queue: QueueItem[]; done: number; mistakes: QueueItem[] }>();
   const shownAt = useRef(performance.now());
@@ -291,7 +278,6 @@ export function ReviewScreen({
   const speaking = item?.mode === "speech" || !!typing || building || learning;
   // Listening shows no text before the answer, so only meaning reviews ask through an example.
   const cloze = useMemo(() => (item?.mode === "meaning" ? clozeFor(item) : undefined), [item]);
-  const families = useFamily(card);
   const leeches = useLeechIds(item?.mode ?? (mode === "listening" ? "listening" : "meaning"));
 
   // Leaving the screen ends the chance to go back, so the held rating goes out.
@@ -646,12 +632,12 @@ export function ReviewScreen({
     }
   }, [summary]);
 
+  useEscapeHome();
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      if (e.key === "Escape") navigate("today");
       // The screens between cards take their own taps.
-      else if (pause) return;
+      if (pause) return;
       else if (e.key === "Backspace" || e.key === "z" || e.key === "я") back();
       // The card said aloud takes its own keys.
       else if (speaking) return;
@@ -682,24 +668,23 @@ export function ReviewScreen({
 
   return (
     <main className="review">
-      <header className="review-top">
-        <a className="icon-button" href="#/" aria-label={mode === "listening" ? "End listening practice" : "End review"}>
-          <CloseIcon />
-        </a>
-        {/* Held: the session's id for Claude (SessionId.tsx). Taller than the bar, so a thumb finds it. */}
-        <div {...longPress} className="progress-hold">
-          <div className={`progress${fixing ? " is-fix" : ""}`} role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={done}>
-            <div className="progress-fill" style={{ transform: `scaleX(${progress})` }} />
-          </div>
-          {item?.extra && !fixing && (
+      <QueueHeader
+        closeLabel={mode === "listening" ? "End listening practice" : "End review"}
+        progress={progress}
+        count={session ? (pause ? "" : fixing ? `${right} / ${mistakes.length}` : counted) : mode !== "mixed" || kinds ? `${Math.min(done, total)} / ${total}` : ""}
+        now={done}
+        max={total}
+        fixing={fixing}
+        press={longPress}
+        badge={
+          item?.extra &&
+          !fixing && (
             <span className="review-extra" title="A learned word, practised off the schedule">
               Extra practice
             </span>
-          )}
-        </div>
-        <span className="review-count">
-          {session ? (pause ? "" : fixing ? `${right} / ${mistakes.length}` : counted) : mode !== "mixed" || kinds ? `${Math.min(done, total)} / ${total}` : ""}
-        </span>
+          )
+        }
+      >
         <button
           type="button"
           className="icon-button review-back"
@@ -711,7 +696,7 @@ export function ReviewScreen({
         >
           <UndoIcon />
         </button>
-      </header>
+      </QueueHeader>
 
       <div aria-live="polite">{error && <p className="notice notice-error">{error}</p>}</div>
 
@@ -723,7 +708,9 @@ export function ReviewScreen({
 
       {summary && <SessionDone {...learnt} onMore={more} empty={!queue[0] && !usableSpare([], spare.current, seen.current).length} press={longPress} />}
 
-      {!session && queue && !card && <Finished count={done} press={longPress} />}
+      {!session && queue && !card && (
+        <Finished press={longPress}>{done ? `Cards reviewed: ${done}. That's all for today.` : "Nothing to review right now."}</Finished>
+      )}
 
       {showId && <SessionId onClose={() => setShowId(false)} />}
 
@@ -783,296 +770,24 @@ export function ReviewScreen({
         />
       ))}
 
-      {queue && card && !speaking && (
-        <>
-          <SwipeCard
-            key={step}
-            enabled={revealed}
-            onTap={reveal}
-            onSwipe={(r) => (r === "back" ? back() : rate(r, true))}
-            canGoBack={!!last}
-            deck={queue.length > 1}
-            behind={
-              exit && (
-                <div
-                  key={exit.step}
-                  className="review-card card-ghost"
-                  data-exit={exit.rating}
-                  aria-hidden="true"
-                  onAnimationEnd={() => setExit(undefined)}
-                >
-                  <p className="review-korean" lang="ko">
-                    {exit.card.korean}
-                  </p>
-                  <div className="review-answer">
-                    <p className="review-meaning">{exit.card.meaning}</p>
-                  </div>
-                </div>
-              )
-            }
-          >
-            {leeches.has(card.id) && <LeechBadge />}
-            {listening && !revealed ? (
-              <button
-                type="button"
-                className="listen-play"
-                aria-label="Listen again"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  speak(heard(item));
-                }}
-                onPointerDown={(e) => e.stopPropagation()}
-              >
-                <SpeakerIcon />
-              </button>
-            ) : cloze ? (
-              <GlideText className="review-korean review-sentence" on={revealed}>
-                {cloze.before}
-                <mark className="cloze-mark">{cloze.word}</mark>
-                {cloze.after}
-              </GlideText>
-            ) : (
-              <GlideText className="review-korean" on={revealed}>
-                {card.korean}
-              </GlideText>
-            )}
-            {revealed ? (
-              <div className="review-answer">
-                <CardImage card={card} size="prompt" className="is-answer" />
-                {cloze && (
-                  <p className="review-word" lang="ko">
-                    {card.korean}
-                  </p>
-                )}
-                {shownPronunciation(card) || card.romanization ? (
-                  <p className="review-pron">
-                    {shownPronunciation(card) && (
-                      <span lang="ko">[{shownPronunciation(card)}]</span>
-                    )}
-                    {card.romanization && <span className="muted">{card.romanization}</span>}
-                  </p>
-                ) : null}
-                <p className="review-meaning">{card.meaning}</p>
-                <RegisterBadge card={card} />
-                <PhraseParts card={card} />
-                {card.examples.length > 0 && (
-                  <ul className="review-examples">
-                    {card.examples.map((example, i) => (
-                      <Example key={i} ko={example.ko} ru={example.ru} />
-                    ))}
-                  </ul>
-                )}
-                <WordFamily card={card} families={families} />
-                <CardNotes card={card} />
-              </div>
-            ) : (
-              <p className="review-hint muted">
-                {listening ? "Listen and recall the translation" : cloze ? "Recall the translation of the highlighted word" : "Recall the translation"}
-              </p>
-            )}
-            {canSpeak() && (!listening || revealed) && (
-              <button
-                type="button"
-                className="icon-button speak-button"
-                aria-label="Listen"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  speak(heard(item));
-                }}
-                onPointerDown={(e) => e.stopPropagation()}
-              >
-                <SpeakerIcon />
-              </button>
-            )}
-          </SwipeCard>
-
-          <footer className="review-actions">
-            {revealed ? (
-              <div className="ratings is-in">
-                {RATINGS.map((r) => (
-                  <button key={r.name} type="button" className={`rating rating-${r.name}`} onClick={() => rate(r.name)}>
-                    {r.label}
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <>
-                <button type="button" className="button primary" onClick={reveal}>
-                  Show answer
-                </button>
-                {listening && onCantListen && (
-                  <button type="button" className="chip-button dont-know" onClick={onCantListen}>
-                    Can't listen now
-                  </button>
-                )}
-              </>
-            )}
-            <p className="review-tip muted small">
-              {revealed ? "Swipe right: Good, left: Again" : last && "Swipe right: bring back the previous one"}
-            </p>
-          </footer>
-        </>
+      {queue && item && !speaking && (
+        <RecallCard
+          key={step}
+          item={item}
+          revealed={revealed}
+          exit={exit}
+          onExitEnd={() => setExit(undefined)}
+          canGoBack={!!last}
+          deck={queue.length > 1}
+          leech={leeches.has(item.card.id)}
+          onReveal={reveal}
+          onRate={rate}
+          onBack={back}
+          onCantListen={onCantListen}
+        />
       )}
     </main>
   );
-}
-
-/** A new word can be said and scored right after meeting it. */
-const canSay = (card: Card): boolean => canRecord() && card.kind === "word" && card.speakable && card.readyForSpeech;
-
-/** One step of learning a new word in a session: met, built, picked out by ear or written. */
-function LearnStep({
-  item,
-  options,
-  tiles,
-  recorder,
-  onDone,
-  onSkip,
-  onCantListen,
-}: {
-  item: QueueItem;
-  options: ChoiceOption[];
-  tiles: PhraseTiles | undefined;
-  recorder: RefObject<Recorder | undefined>;
-  /** `quiet`: the word can't be said now, and nothing more is to be said this session. */
-  onDone: (ok: boolean, quiet?: boolean) => void;
-  /** Leaves a word just met for later; another new word comes instead. */
-  onSkip?: () => void;
-  /** "Can't listen now": the ear step is written from the translation instead. */
-  onCantListen?: () => void;
-}) {
-  const kind = item.learn!.kind;
-  const { card } = item;
-  if (kind === "intro") return <IntroCard card={card} onDone={() => onDone(true)} onSkip={onSkip} />;
-  if (kind === "choose") return <ChoiceCard item={item} options={options} practice instant onDone={(r) => onDone(r !== "again")} />;
-  if (kind === "aloud")
-    return (
-      <SpeechCard
-        item={item}
-        recorder={recorder}
-        practice
-        onRated={(r) => onDone(r !== "again")}
-        onCantSpeak={() => onDone(true, true)}
-      />
-    );
-  if (card.kind === "phrase")
-    return <PhraseCard item={item} tiles={tiles} ask={kind === "dictation" ? "sound" : "meaning"} practice onDone={(r) => onDone(r !== "again")} onCantListen={onCantListen} />;
-  if (kind === "build") return <BuildCard card={card} options={options} onDone={onDone} />;
-  return <TypeCard item={item} ask={kind === "dictation" ? "sound" : "meaning"} practice onDone={(r) => onDone(r === "good")} onCantListen={onCantListen} />;
-}
-
-/**
- * Between the stretch and its summary: the tasks missed are gone over again, and this says so
- * first, with the words they were on.
- */
-function FixIntro({ mistakes, onStart }: { mistakes: readonly QueueItem[]; onStart: () => void }) {
-  const n = mistakes.length;
-  const words = [...new Map(mistakes.map((m) => [m.card.id, m.card])).values()];
-  return (
-    <div className="review-stage">
-      <div className="finished fix-intro">
-        <p className="fix-intro-mark" aria-hidden="true">
-          <span lang="ko">다시</span>
-        </p>
-        <h1 className="fix-intro-title">Now let's fix the mistakes</h1>
-        <p className="finished-text muted">
-          {n === 1 ? "One task had a mistake." : `${n} tasks had mistakes.`} Let's go over {n === 1 ? "it" : "them"} again until
-          everything is right. This doesn't change the schedule: the mistake already counts.
-        </p>
-        <ul className="fix-intro-words" aria-label="Words with mistakes">
-          {words.map((w, i) => (
-            <li key={w.id} lang="ko" style={{ "--i": i } as CSSProperties}>
-              {w.korean}
-            </li>
-          ))}
-        </ul>
-        <button type="button" className="button primary" onClick={onStart} autoFocus>
-          Fix mistakes
-        </button>
-      </div>
-    </div>
-  );
-}
-
-/** What the summary counts: new words by where they got to, reviews, and extra practice. */
-type Learnt = "met" | "climbed" | "learned" | "reviewed" | "practiced";
-
-/** The end of a session's stretch: where its words got to, in words, and "Another round" for another. */
-function SessionDone({
-  met,
-  climbed,
-  learned,
-  reviewed,
-  practiced,
-  empty,
-  onMore,
-  press,
-}: Record<Learnt, ReadonlySet<number>> & { empty: boolean; onMore: () => void; press: LongPress }) {
-  // A word checked and learned climbed its ladder in an earlier session; one that climbed now waits.
-  const waiting = [...climbed].filter((id) => !learned.has(id)).length;
-  const learning = [...met].filter((id) => !climbed.has(id) && !learned.has(id)).length;
-  const rows = (
-    [
-      ["learned", learned.size, "learned", one(learned.size, "passed the check and is now in reviews", "passed the check and are now in reviews")],
-      [
-        "climbed",
-        waiting,
-        "almost learned",
-        one(
-          waiting,
-          "went through every step. I'll ask again in 3 hours, and then it's learned",
-          "went through every step. I'll ask again in 3 hours, and then they're learned",
-        ),
-      ],
-      ["learning", learning, "in progress", "the next round picks up from the same step"],
-      ["reviewed", reviewed.size, "reviewed", "already learned, now fresh again"],
-      ["practiced", practiced.size, "practiced", "extra practice, the schedule stays as it was"],
-    ] as const
-  ).filter(([, n]) => n > 0);
-  return (
-    <div className="review-stage">
-      <div className="finished session-done">
-        <p {...press} className="finished-mark press-hold" lang="ko">
-          {empty ? "다 했어요" : "잘했어요!"}
-        </p>
-        {rows.length > 0 && (
-          <ul className="session-rows">
-            {rows.map(([kind, n, what, why]) => (
-              <li key={kind} data-kind={kind}>
-                <span className="session-rows-n">{n}</span>
-                <span>
-                  <b>
-                    {wordsWord(n)} {what}
-                  </b>
-                  <span className="muted">{why}</span>
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-        <p className="finished-text muted">
-          {empty
-            ? "Nothing more to learn or review right now. You can add new words any time."
-            : "You can stop here or do another round."}
-        </p>
-        <div className="session-done-actions">
-          {!empty && (
-            <button type="button" className="button primary" onClick={onMore}>
-              Another round
-            </button>
-          )}
-          <a className={`button${empty ? " primary" : ""}`} href="#/">
-            Home
-          </a>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/** Singular for one word, plural otherwise. */
-function one(n: number, singular: string, plural: string): string {
-  return n === 1 ? singular : plural;
 }
 
 /** A phrase is built from blocks: from its translation, or from what is heard when typed by ear would be asked. */
@@ -1084,149 +799,4 @@ function toggled<T>(set: ReadonlySet<T>, value: T): ReadonlySet<T> {
   const next = new Set(set);
   if (!next.delete(value)) next.add(value);
   return next;
-}
-
-/** The translation stays blurred until the sentence is tapped, so the Korean gets read first. */
-function Example({ ko, ru }: { ko: string; ru: string }) {
-  const [open, setOpen] = useState(false);
-  if (!ru) {
-    return (
-      <li className="review-example">
-        <p lang="ko">{ko}</p>
-      </li>
-    );
-  }
-  return (
-    <li className="review-example">
-      <button
-        type="button"
-        className={`example-toggle${open ? " is-open" : ""}`}
-        aria-expanded={open}
-        onClick={(e) => {
-          // Not a tap on the card itself.
-          e.stopPropagation();
-          setOpen((o) => !o);
-        }}
-      >
-        <span lang="ko">{ko}</span>
-        <span className="example-ru" aria-hidden={!open}>
-          {ru}
-        </span>
-      </button>
-    </li>
-  );
-}
-
-/** The Hangul glides up to make room for the answer instead of jumping. */
-function GlideText({ className, on, children }: { className: string; on: boolean; children: ReactNode }) {
-  const ref = useRef<HTMLParagraphElement>(null);
-  useGlide(ref, on);
-  return (
-    <p ref={ref} className={className} lang="ko">
-      {children}
-    </p>
-  );
-}
-
-function SwipeCard({
-  enabled,
-  canGoBack,
-  onTap,
-  onSwipe,
-  deck,
-  behind,
-  children,
-}: {
-  /** The answer is open, so swiping grades. */
-  enabled: boolean;
-  /** Before the answer, a swipe to the right brings back the previous card. */
-  canGoBack?: boolean;
-  onTap: () => void;
-  onSwipe: (swipe: Swipe) => void;
-  /** More cards wait under this one. */
-  deck?: boolean;
-  behind?: ReactNode;
-  children: ReactNode;
-}) {
-  const [dx, setDx] = useState(0);
-  const [leaving, setLeaving] = useState<Swipe>();
-  const draggable = enabled || !!canGoBack;
-  const start = useRef<{ x: number; y: number; id: number }>(undefined);
-
-  function onPointerDown(e: PointerEvent<HTMLDivElement>) {
-    start.current = { x: e.clientX, y: e.clientY, id: e.pointerId };
-  }
-
-  function onPointerMove(e: PointerEvent<HTMLDivElement>) {
-    if (!draggable || !start.current || start.current.id !== e.pointerId) return;
-    // Going back only goes one way; the other just resists.
-    const moveX = enabled ? e.clientX - start.current.x : Math.max(e.clientX - start.current.x, 0);
-    if (Math.abs(moveX) > 8 && Math.abs(moveX) > Math.abs(e.clientY - start.current.y)) {
-      e.currentTarget.setPointerCapture(e.pointerId);
-      setDx(moveX);
-    }
-  }
-
-  function onPointerUp(e: PointerEvent<HTMLDivElement>) {
-    if (!start.current) return;
-    const moved = Math.abs(e.clientX - start.current.x) > 8;
-    start.current = undefined;
-    if (!moved) {
-      setDx(0);
-      onTap();
-      return;
-    }
-    if (draggable && Math.abs(dx) >= SWIPE_THRESHOLD) {
-      const swipe: Swipe = !enabled ? "back" : dx > 0 ? "good" : "again";
-      setLeaving(swipe);
-      setTimeout(() => onSwipe(swipe), 180);
-    } else {
-      setDx(0);
-    }
-  }
-
-  const strength = Math.min(Math.abs(dx) / SWIPE_THRESHOLD, 1);
-  const offset = leaving ? (leaving === "again" ? -1 : 1) * 600 : dx;
-  const tone: Swipe = leaving ?? (!enabled ? "back" : dx > 0 ? "good" : "again");
-
-  return (
-    <div className={`review-stage${deck ? " has-deck" : ""}`}>
-      {behind}
-      <div
-        className={`review-card is-live${dx === 0 && !leaving ? " settle" : ""}${leaving ? " leaving" : ""}`}
-        style={{ transform: `translateX(${offset}px) rotate(${offset / 30}deg)` }}
-        data-tone={dx !== 0 || leaving ? tone : undefined}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-        onPointerCancel={() => {
-          start.current = undefined;
-          setDx(0);
-        }}
-      >
-        <span className="swipe-badge" style={{ opacity: leaving ? 1 : strength }} aria-hidden="true">
-          {tone === "good" ? "Good" : tone === "again" ? "Again" : "Back"}
-        </span>
-        {children}
-      </div>
-    </div>
-  );
-}
-
-function Finished({ count, press }: { count: number; press: LongPress }) {
-  return (
-    <div className="review-stage">
-      <div className="finished">
-        <p {...press} className="finished-mark press-hold" lang="ko">
-          잘했어요!
-        </p>
-        <p className="finished-text">
-          {count ? `Cards reviewed: ${count}. That's all for today.` : "Nothing to review right now."}
-        </p>
-        <a className="button primary" href="#/">
-          Home
-        </a>
-      </div>
-    </div>
-  );
 }

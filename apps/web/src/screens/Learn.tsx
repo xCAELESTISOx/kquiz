@@ -1,11 +1,7 @@
-import { shownPronunciation } from "../lib/korean";
-import { CardImage, pictureHelps } from "../ui/CardImage";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { api } from "../lib/api";
-import { logAnswer } from "../lib/sessionLog";
 import { prefetchPictures } from "../lib/pictureCache";
 import {
-  buildTiles,
   GROUP_SIZE,
   groupReinforce,
   groupSteps,
@@ -17,13 +13,12 @@ import { phrasesWord, wordsWord } from "../lib/plural";
 import { canRecord, type Recorder } from "../lib/recorder";
 import { canSpeak, preloadSpeech, speak } from "../lib/speech";
 import type { Card, ChoiceOption, GroupFilter, PhraseTiles, QueueItem, RatingName } from "../lib/types";
-import { CloseIcon, SpeakerIcon } from "../ui/icons";
-import { HiddenTranslation } from "../ui/HiddenTranslation";
-import { CardNotes } from "../ui/CardNotes";
-import { useFamily, WordFamily } from "../ui/WordFamily";
+import { CloseIcon } from "../ui/icons";
 import { PhraseCard } from "./Phrase";
 import { SpeechCard } from "./Speech";
 import { TypeCard } from "./Typing";
+import { BuildCard } from "./review/BuildCard";
+import { IntroCard } from "./review/IntroCard";
 import "../ui/learn.css";
 
 const TITLES: Record<LearnStep["kind"], string> = {
@@ -291,150 +286,3 @@ export function LearnScreen({ id, group }: { id?: number; group?: GroupFilter })
   );
 }
 
-/**
- * The whole card at once, heard first: the word is met before anything is asked about it. `onSkip`
- * offers, quietly, to leave this word for later and meet another instead.
- */
-export function IntroCard({ card, onDone, onSkip }: { card: Card; onDone: () => void; onSkip?: () => void }) {
-  const families = useFamily(card);
-  useEffect(() => {
-    if (canSpeak()) speak(card);
-  }, [card]);
-  const example = card.examples[0];
-  return (
-    <>
-      <div className="review-stage">
-        <div className="review-card intro-card">
-          {/* A word with a lot to read about it gets a shorter picture, so the word stays in view with it. */}
-          <CardImage card={card} size={[card.notes, card.similar?.length, card.roots?.length].filter(Boolean).length >= 2 ? "prompt" : "hero"} />
-          <p className="intro-word" lang="ko">
-            {card.korean}
-          </p>
-          {(shownPronunciation(card) || card.romanization) && (
-            <p className="review-pron">
-              {shownPronunciation(card) && <span lang="ko">[{shownPronunciation(card)}]</span>}
-              {card.romanization && <span className="muted">{card.romanization}</span>}
-            </p>
-          )}
-          <p className="review-meaning">{card.meaning}</p>
-          <WordFamily card={card} families={families} />
-          {example && (
-            <div className="intro-example">
-              <p lang="ko">{example.ko}</p>
-              <HiddenTranslation text={example.ru} />
-            </div>
-          )}
-          <CardNotes card={card} />
-          {canSpeak() && (
-            <button type="button" className="icon-button speak-button" aria-label="Listen" onClick={() => speak(card)}>
-              <SpeakerIcon />
-            </button>
-          )}
-        </div>
-      </div>
-      <footer className="review-actions">
-        <button type="button" className="button primary" onClick={onDone}>
-          Got it, next
-        </button>
-        <p className="review-tip muted small">Listen a couple of times and read the example aloud</p>
-        {onSkip && (
-          <button type="button" className="link-button skip-word" onClick={onSkip}>
-            Not now, another word
-          </button>
-        )}
-      </footer>
-    </>
-  );
-}
-
-/** The word put together from its syllables and a few decoys, by its translation and sound. */
-export function BuildCard({ card, options, onDone }: { card: Card; options: ChoiceOption[]; onDone: (ok: boolean) => void }) {
-  const tiles = useMemo(() => buildTiles(card, options), [card, options]);
-  const answer = useMemo(() => [...card.korean.replace(/\s/g, "")], [card]);
-  // Indexes into `tiles`, in the order tapped.
-  const [picked, setPicked] = useState<number[]>([]);
-  const full = picked.length === answer.length;
-  const right = full && picked.every((t, i) => tiles[t] === answer[i]);
-
-  useEffect(() => {
-    if (full && canSpeak()) speak(card);
-  }, [full, card]);
-
-  useEffect(() => {
-    if (full) logAnswer({ given: picked.map((t) => tiles[t]).join(""), expected: card.korean, options: tiles, ok: right });
-    // Once, as the last syllable goes in.
-  }, [full]);
-
-  function tap(index: number) {
-    if (full || picked.includes(index)) return;
-    setPicked((p) => [...p, index]);
-  }
-
-  return (
-    <>
-      <div className="review-stage">
-        <div className="review-card build-card">
-          {pictureHelps(card) && <CardImage card={card} size="prompt" />}
-          <p className="speech-ask">Build the word</p>
-          <p className="speech-meaning">{card.meaning}</p>
-          {canSpeak() && (
-            <button type="button" className="icon-button speak-button" aria-label="Listen" onClick={() => speak(card)}>
-              <SpeakerIcon />
-            </button>
-          )}
-          <div className="build-slots" lang="ko" aria-label="Your word">
-            {answer.map((s, i) => {
-              const t = picked[i];
-              const state = !full ? undefined : tiles[t!] === s ? "right" : "wrong";
-              return (
-                <button
-                  key={i}
-                  type="button"
-                  className="build-slot"
-                  data-state={state}
-                  disabled={full || t === undefined}
-                  aria-label={t === undefined ? "empty" : `remove ${tiles[t]}`}
-                  onClick={() => setPicked((p) => p.slice(0, i))}
-                >
-                  {t !== undefined && tiles[t]}
-                </button>
-              );
-            })}
-          </div>
-          {full && !right && (
-            <p className="type-word build-correct" lang="ko">
-              {card.korean}
-            </p>
-          )}
-        </div>
-      </div>
-
-      <div aria-live="polite">
-        {full && !right && <p className="sounds-feedback tone-wrong">Not quite</p>}
-      </div>
-
-      <footer className="review-actions">
-        {full ? (
-          <button type="button" className="button primary" onClick={() => onDone(right)}>
-            Next
-          </button>
-        ) : (
-          <div className="build-tiles" lang="ko">
-            {tiles.map((s, i) => (
-              <button
-                key={i}
-                type="button"
-                className="build-tile"
-                style={{ "--i": i } as CSSProperties}
-                disabled={picked.includes(i)}
-                onClick={() => tap(i)}
-              >
-                {s}
-              </button>
-            ))}
-          </div>
-        )}
-      </footer>
-    </>
-  );
-}

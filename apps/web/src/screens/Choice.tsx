@@ -3,15 +3,18 @@ import { CardImage, pictureHelps } from "../ui/CardImage";
 import { api, submitReview } from "../lib/api";
 import { logAnswer } from "../lib/sessionLog";
 import { useLeechIds } from "../lib/leeches";
-import { groupHash, navigate } from "../lib/router";
+import { groupHash } from "../lib/router";
 import { arranged, choiceRating, REVEAL_MS } from "../lib/choice";
 import { canSpeak, preloadSpeech, speak } from "../lib/speech";
 import type { ChoiceOption, GroupFilter, QueueItem, RatingName, SimilarWord } from "../lib/types";
-import { CloseIcon, SpeakerIcon } from "../ui/icons";
+import { SpeakerIcon } from "../ui/icons";
 import { LeechBadge } from "../ui/LeechBadge";
 import { SimilarList, SimilarNudge } from "../ui/Similar";
 import { afterNudge } from "../lib/similar";
 import "../ui/practice.css";
+import { Finished } from "../ui/Finished";
+import { QueueHeader } from "../ui/QueueHeader";
+import { useEscapeHome } from "../ui/useEscapeHome";
 
 /**
  * The quiet alternative to saying the word aloud: the translation is shown, pick the Korean among a few
@@ -45,13 +48,7 @@ export function ChoiceScreen({ group }: { group?: GroupFilter }) {
     if (queue) preloadSpeech(...queue.slice(0, 3).map((i) => i.card));
   }, [queue]);
 
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") navigate("today");
-    }
-    addEventListener("keydown", onKey);
-    return () => removeEventListener("keydown", onKey);
-  }, []);
+  useEscapeHome();
 
   const next = useCallback((rating: RatingName) => {
     const again = rating === "again";
@@ -64,23 +61,13 @@ export function ChoiceScreen({ group }: { group?: GroupFilter }) {
 
   return (
     <main className="review choice">
-      <header className="review-top">
-        <a className="icon-button" href="#/" aria-label="Finish">
-          <CloseIcon />
-        </a>
-        <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={done}>
-          <div className="progress-fill" style={{ transform: `scaleX(${progress})` }} />
-        </div>
-        <span className="review-count">
-          {Math.min(done, total)} / {total}
-        </span>
-      </header>
+      <QueueHeader closeLabel="Finish" progress={progress} count={`${Math.min(done, total)} / ${total}`} now={done} max={total} />
 
       <div aria-live="polite">{error && <p className="notice notice-error">{error}</p>}</div>
 
       {!queue && !error && <div className="review-stage" aria-busy="true" />}
 
-      {queue && !item && <Finished count={done} />}
+      {queue && !item && <Finished>{done ? `Words chosen: ${done}. That's all for today.` : "Nothing to review right now."}</Finished>}
 
       {item && (
         <ChoiceCard
@@ -295,21 +282,5 @@ export function ChoiceCard({
         )}
       </footer>
     </>
-  );
-}
-
-function Finished({ count }: { count: number }) {
-  return (
-    <div className="review-stage">
-      <div className="finished">
-        <p className="finished-mark" lang="ko">
-          잘했어요!
-        </p>
-        <p className="finished-text">{count ? `Words chosen: ${count}. That's all for today.` : "Nothing to review right now."}</p>
-        <a className="button primary" href="#/">
-          Home
-        </a>
-      </div>
-    </div>
   );
 }
