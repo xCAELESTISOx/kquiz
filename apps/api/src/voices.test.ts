@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { audioWorker, type Speaker } from "./cardAudio.js";
 import { createCards } from "./cardStore.js";
-import { users } from "./db/schema.js";
+import { users, voiceAudio } from "./db/schema.js";
 import { addDrills } from "./practice.js";
 import { testApp } from "./testing.js";
 import { OWNER_ID } from "./users.js";
@@ -40,6 +40,23 @@ describe("other voices", () => {
       ...["물", "불", "풀"].flatMap((word) => EXTRA_VOICES.map((voice) => `${voice}:${word}`)),
     ]);
     expect(await worker.runOnce()).toBe(0);
+  });
+
+  it("of an outdated TTS version are made again, the old one served meanwhile but not kept", async () => {
+    const t = await setup();
+    const worker = audioWorker(t.db, fakeSpeaker().speaker, () => t.clock.now);
+    while ((await worker.runOnce()) > 0);
+    t.db.update(voiceAudio).set({ ttsVersion: 1 }).run();
+    const url = `/practice/audio?text=${encodeURIComponent("풀")}&voice=M1`;
+    const old = await t.request(url);
+    expect(old.status).toBe(200);
+    expect(old.headers.get("cache-control")).toContain("no-store");
+
+    const again = fakeSpeaker();
+    const remake = audioWorker(t.db, again.speaker, () => t.clock.now);
+    while ((await remake.runOnce()) > 0);
+    expect(again.calls).toEqual(["물", "불", "풀"].flatMap((word) => EXTRA_VOICES.map((voice) => `${voice}:${word}`)));
+    expect((await t.request(url)).headers.get("cache-control")).toBe("private, max-age=86400");
   });
 
   it("are served for the owner's card and drill words only", async () => {

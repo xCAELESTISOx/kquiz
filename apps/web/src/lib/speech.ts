@@ -1,4 +1,4 @@
-import { shortClip } from "./audioSession";
+import { claimPlayer, harmless, isTurn, startPlayer } from "./audio";
 import { whenVisible } from "./resume";
 
 // Reference audio: the server's recording of the card (Supertonic, apps/api/src/cardAudio.ts).
@@ -6,10 +6,8 @@ import { whenVisible } from "./resume";
 // a load was slow, cut off or interrupted: those are retried. Listening may ask for the word in
 // another voice (lib/voices.ts); without that recording yet, the default one plays.
 //
-// All of it plays through one <audio> element. iOS gives every media element with a source its own
-// player, and an element dropped from here keeps it until a garbage collection that may not come for
-// minutes: one element per card made the app slower and slower over a long session (bugs.md).
-// One element also keeps the permission the first tap gave it, so a retry after a load still plays.
+// All of it plays through the app's one <audio> element (lib/audio.ts), which also keeps the
+// permission the first tap gave it, so a retry after a load still plays.
 type SpeechCard = { id: number; korean: string; voice?: string };
 type ClipState = "loading" | "ready" | "missing" | "broken";
 type Clip = {
@@ -30,8 +28,6 @@ export function canSpeak(): boolean {
 
 // Recent cards only, as MP3s in memory; each is a few dozen KB.
 const MAX_CLIPS = 20;
-let player: HTMLAudioElement | undefined;
-const sharedPlayer = () => (player ??= shortClip(new Audio()));
 const clips = new Map<string, Clip>();
 const clipKey = (card: SpeechCard) => `${card.id}:${card.voice ?? ""}`;
 // A new card's recording is made within seconds (the worker runs every 10 s), so a 404 is asked again.
@@ -40,9 +36,10 @@ const MISSING_RECHECK_MS = 15_000;
 const RETRY_DELAYS_MS = [700, 2000, 5000];
 
 // MP3s are also kept in Cache Storage, so a card heard once plays at once next time, even after
-// the app was closed. The key carries the Korean: when it changes, so does the audio. v2: single
-// words said twice were made again (0025_redo_single_words.sql, v3: 0026); a recording still waiting for
-// that comes with no-store and is not kept.
+// the app was closed. The key carries the Korean: when it changes, so does the audio. Once per
+// launch a kept clip is checked with the server (ETag): a recording made again with a newer TTS
+// version (apps/api/src/ttsVersion.ts) replaces it by itself, so the cache name no longer changes
+// for that. One still waiting to be made again comes with no-store and is not kept.
 const AUDIO_CACHE = "kquiz-audio-v3";
 const OLD_AUDIO_CACHES = ["kquiz-audio-v1", "kquiz-audio-v2"];
 let oldCachesDropped = false;
@@ -77,7 +74,10 @@ export async function loadAudio(card: SpeechCard, delays: readonly number[] = RE
   const hit = await cache?.match(cacheKey(card)).catch(() => undefined);
   if (hit) {
     const blob = await hit.blob().catch(() => undefined);
-    if (blob?.size) return blob;
+    if (blob?.size) {
+      const fresh = await revalidate(card, hit, cache!);
+      return fresh ?? blob;
+    }
   }
   for (let attempt = 0; ; attempt++) {
     await whenVisible();
@@ -105,6 +105,38 @@ export async function loadAudio(card: SpeechCard, delays: readonly number[] = RE
     if (res?.status === 401 || res?.status === 403) return "broken";
     if (attempt >= delays.length) return "broken";
     await wait(delays[attempt]!);
+  }
+}
+
+// Kept clips already checked with the server since launch.
+const checked = new Set<string>();
+const CHECK_TIMEOUT_MS = 3000;
+
+/**
+ * Asks the server once per launch whether a kept clip is still its recording; the new one if it was
+ * made again, else undefined (unchanged, or no answer soon: the kept one plays).
+ */
+async function revalidate(card: SpeechCard, hit: Response, cache: Cache): Promise<Blob | undefined> {
+  const key = cacheKey(card);
+  const etag = hit.headers.get("etag");
+  if (!etag || checked.has(key)) return undefined;
+  checked.add(key);
+  try {
+    const res = await fetch(audioUrl(card), {
+      credentials: "same-origin",
+      headers: { "if-none-match": etag },
+      signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
+    });
+    if (res.status !== 200) return undefined;
+    const blob = await res.clone().blob();
+    if (!blob.size) return undefined;
+    if (res.headers.get("cache-control")?.includes("no-store")) await cache.delete(key);
+    else await cache.put(key, res);
+    return blob;
+  } catch {
+    // Offline or slow: check again next launch.
+    checked.delete(key);
+    return undefined;
   }
 }
 
@@ -191,37 +223,26 @@ function speakWithSystemVoice(text: string) {
   speechSynthesis.speak(utterance);
 }
 
-// Only the latest speak() may sound: an earlier one that is still loading or retrying stays silent.
-let latest = 0;
-
-/** play() was cut short by our own pause() or the next speak(), or refused outside a tap. */
-const harmless = (e: unknown) => e instanceof DOMException && (e.name === "AbortError" || e.name === "NotAllowedError");
-
 export function speak(card: SpeechCard): void {
-  const turn = ++latest;
+  // Only the latest play may sound: an earlier one that is still loading or retrying stays silent.
+  const turn = claimPlayer();
   if (hasSystemVoice()) speechSynthesis.cancel();
   const clip = hasAudio() ? clipFor(card) : undefined;
   const fallback = (): void => {
-    if (turn !== latest) return;
+    if (!isTurn(turn)) return;
     if (card.voice) speak({ ...card, voice: undefined });
     else speakWithSystemVoice(card.korean);
   };
   if (!clip) return fallback();
-  const audio = sharedPlayer();
-  audio.pause();
   // Known to be absent, and asked recently: the other voice, or the phone's.
   if (clip.state === "missing") return fallback();
-  const start = () => {
-    // Still loading: stream it from the server, inside the tap.
-    audio.src = clip.objectUrl ?? audioUrl(card);
-    audio.currentTime = 0;
-    return audio.play();
-  };
+  // Still loading: stream it from the server, inside the tap.
+  const start = () => startPlayer(clip.objectUrl ?? audioUrl(card));
   start().catch(async (e: unknown) => {
-    if (harmless(e) || turn !== latest) return;
+    if (harmless(e) || !isTurn(turn)) return;
     // The stream failed (cut off, not made yet, server restarting): load it again and play that.
     await (clip.state === "loading" ? clip.loaded : fill(clip, card));
-    if (turn !== latest) return;
+    if (!isTurn(turn)) return;
     if (clip.state === "ready") {
       start().catch((again: unknown) => {
         if (!harmless(again)) fallback();

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { playOnce } from "../lib/audioSession";
-import { play, practice, preload, stopPlayback, textAudioUrl, useIntonation, type ShadowItem } from "../lib/practice";
+import { play, playOnce, preload, stopPlayback } from "../lib/audio";
+import { practice, textAudioUrl, useIntonation, type ShadowItem } from "../lib/practice";
 import { canRecord, Recorder, RecorderFailure, type RecorderError } from "../lib/recorder";
 import { phrasesWord } from "../lib/plural";
 import { navigate } from "../lib/router";
@@ -45,8 +45,7 @@ export function ShadowingScreen() {
   const startedAt = useRef(0);
 
   const item = items?.[index];
-  const refUrl = item ? textAudioUrl(item.ko) : "";
-  const intonation = useIntonation(refUrl, take?.wav);
+  const intonation = useIntonation(item && { url: textAudioUrl(item.ko) }, take?.wav);
 
   useEffect(() => {
     document.title = "Shadowing · KQuiz";

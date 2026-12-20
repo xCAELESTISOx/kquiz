@@ -131,8 +131,8 @@ export const cardAudio = sqliteTable("card_audio", {
   mime: text("mime").notNull(),
   data: blob("data", { mode: "buffer" }).notNull(),
   createdAt: timestamp("created_at").notNull(),
-  /** To be made again (0025): played as it is until the new recording replaces it. */
-  redo: integer("redo", { mode: "boolean" }).notNull().default(false),
+  /** The TTS version it was made with (ttsVersion.ts): an outdated one is made again, played as it is meanwhile. */
+  ttsVersion: integer("tts_version").notNull().default(1),
 });
 
 export const reviewStates = sqliteTable(
@@ -316,6 +316,8 @@ export const voiceAudio = sqliteTable(
     mime: text("mime").notNull(),
     data: blob("data", { mode: "buffer" }).notNull(),
     createdAt: timestamp("created_at").notNull(),
+    /** As card_audio.tts_version. */
+    ttsVersion: integer("tts_version").notNull().default(1),
   },
   (t) => [primaryKey({ columns: [t.text, t.voice] })],
 );

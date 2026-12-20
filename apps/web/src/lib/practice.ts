@@ -1,9 +1,10 @@
 // Shadowing and sound drills (apps/api/src/routes/practice.ts). Neither touches the review schedule.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { request } from "./api";
-import { release, resume, shortClip } from "./audioSession";
+import { loadClip } from "./audio";
+import { compareIntonation, decodeReference, resampleTo, wavSamples, type IntonationComparison } from "./intonation";
+import { loadAudio } from "./speech";
 import { pickVoice } from "./voices";
-import { compareIntonation, loadReference, resampleTo, wavSamples, type IntonationComparison } from "./intonation";
 
 export interface ShadowItem {
   cardId: number;
@@ -94,61 +95,38 @@ export function buildRound(drills: Drill[], random = Math.random): Trial[] {
 
 export const textAudioUrl = (text: string, voice?: string) =>
   `/api/practice/audio?text=${encodeURIComponent(text)}${voice ? `&voice=${voice}` : ""}`;
-export const cardAudioUrl = (cardId: number) => `/api/cards/${cardId}/audio`;
-
-// ---- Playback ----
-
-const players = new Map<string, HTMLAudioElement>();
-
-function player(url: string): HTMLAudioElement {
-  let audio = players.get(url);
-  if (!audio) {
-    audio = shortClip(new Audio(url));
-    audio.preload = "auto";
-    players.set(url, audio);
-    // Each element with a source is a player of its own on iOS: keep the few recent ones, free the rest.
-    for (const [key, old] of players) {
-      if (players.size <= 10) break;
-      release(old);
-      players.delete(key);
-    }
-  }
-  return audio;
-}
-
-export function preload(url: string) {
-  if (typeof Audio !== "undefined") player(url);
-}
-
-/** Plays a clip from the start; iOS only allows this inside a tap. Resolves false if it can't play. */
-export function play(url: string): Promise<boolean> {
-  if (typeof Audio === "undefined") return Promise.resolve(false);
-  for (const other of players.values()) other.pause();
-  const audio = player(url);
-  resume(audio);
-  audio.currentTime = 0;
-  return audio.play().then(
-    () => true,
-    () => false,
-  );
-}
-
-export function stopPlayback() {
-  for (const audio of players.values()) audio.pause();
-}
 
 // ---- Intonation of a take ----
 
+/**
+ * The reference recording to compare a take with: an example sentence's (by URL) or a card's,
+ * through the same in-memory clips and cache that play it, so it isn't downloaded twice.
+ */
+export type IntonationReference = { url: string } | { card: { id: number; korean: string } };
+
+const referenceKey = (ref: IntonationReference) => ("url" in ref ? ref.url : `card:${ref.card.id}:${ref.card.korean}`);
+
+async function referenceBlob(ref: IntonationReference): Promise<Blob | undefined> {
+  if ("url" in ref) return loadClip(ref.url);
+  const audio = await loadAudio(ref.card);
+  return audio instanceof Blob ? audio : undefined;
+}
+
 const references = new Map<string, Promise<Float32Array | undefined>>();
 
-function reference(url: string) {
-  let ref = references.get(url);
-  if (!ref) {
-    ref = loadReference(url).catch(() => undefined);
-    references.set(url, ref);
+function reference(ref: IntonationReference) {
+  const key = referenceKey(ref);
+  let samples = references.get(key);
+  if (!samples) {
+    samples = referenceBlob(ref)
+      .then((blob) => blob && decodeReference(blob))
+      .catch(() => undefined);
+    // Not there yet: ask again with the next take.
+    void samples.then((s) => !s && references.get(key) === samples && references.delete(key));
+    references.set(key, samples);
     if (references.size > 20) references.delete(references.keys().next().value!);
   }
-  return ref;
+  return samples;
 }
 
 export type IntonationState =
@@ -158,16 +136,21 @@ export type IntonationState =
   | { status: "unavailable" };
 
 /** Compares the take with the reference once both are there; undefined while there is no take. */
-export function useIntonation(referenceUrl: string, take: Uint8Array | undefined): IntonationState | undefined {
+export function useIntonation(ref: IntonationReference | undefined, take: Uint8Array | undefined): IntonationState | undefined {
+  const key = ref && referenceKey(ref);
+  // The latest reference, read when a take arrives; the key alone decides when to compare again.
+  const latest = useRef(ref);
+  latest.current = ref;
   const [state, setState] = useState<IntonationState>();
   useEffect(() => {
-    if (!take) {
+    const current = latest.current;
+    if (!take || !current) {
       setState(undefined);
       return;
     }
     let live = true;
     setState({ status: "working" });
-    void reference(referenceUrl).then((ref) => {
+    void reference(current).then((ref) => {
       if (!live) return;
       if (!ref) return setState({ status: "unavailable" });
       // Let the spinner paint before the main thread is busy for a moment.
@@ -180,6 +163,6 @@ export function useIntonation(referenceUrl: string, take: Uint8Array | undefined
     return () => {
       live = false;
     };
-  }, [referenceUrl, take]);
+  }, [key, take]);
   return state;
 }

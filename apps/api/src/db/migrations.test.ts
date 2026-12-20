@@ -211,9 +211,10 @@ describe("migration 0025 (single words made again)", () => {
     sqlite.close();
 
     const db = openDb(file);
-    expect(db.$client.prepare("select card_id, redo from card_audio order by card_id").all()).toEqual([
-      { card_id: 1, redo: 1 },
-      { card_id: 2, redo: 0 },
+    // 0028 turned the mark into a TTS version: 1 is made again, 3 is current.
+    expect(db.$client.prepare("select card_id, tts_version from card_audio order by card_id").all()).toEqual([
+      { card_id: 1, tts_version: 1 },
+      { card_id: 2, tts_version: 3 },
     ]);
     expect(db.$client.prepare("select text from voice_audio").all()).toEqual([{ text: "책을 읽어요" }]);
     db.$client.close();
@@ -236,9 +237,10 @@ describe("migration 0026 (single words made again, 앞 … 앞)", () => {
     sqlite.close();
 
     const db = openDb(file);
-    expect(db.$client.prepare("select card_id, redo from card_audio order by card_id").all()).toEqual([
-      { card_id: 1, redo: 1 },
-      { card_id: 2, redo: 0 },
+    // 0028 turned the mark into a TTS version: 1 is made again, 3 is current.
+    expect(db.$client.prepare("select card_id, tts_version from card_audio order by card_id").all()).toEqual([
+      { card_id: 1, tts_version: 1 },
+      { card_id: 2, tts_version: 3 },
     ]);
     expect(db.$client.prepare("select text from voice_audio").all()).toEqual([{ text: "앞에 있어요" }]);
     db.$client.close();
@@ -274,6 +276,31 @@ describe("migration 0027 (met_session)", () => {
       { id: "CCCCC2", screen: "meaning", tasks: 0 },
     ]);
     sqlite.close();
+    rmSync(dir, { recursive: true });
+  });
+});
+
+describe("migration 0028 (TTS versions)", () => {
+  it("turns redo marks into versions and keeps everything else current", () => {
+    const dir = mkdtempSync(join(tmpdir(), "kquiz-0028-"));
+    const file = join(dir, "kquiz.db");
+    const sqlite = new Database(file);
+    migrateUpTo(sqlite, dir, 27);
+    sqlite.exec(`
+      insert into cards (id, user_id, korean, korean_key, meaning, examples, tags, speakable, source, created_at, updated_at)
+        values (1, 1, '밥', '밥', 'рис', '[]', '[]', 1, 'app', 1, 1), (2, 1, '옆', '옆', 'бок', '[]', '[]', 1, 'app', 1, 1);
+      insert into card_audio values (1, '밥', 'audio/mpeg', x'01', 1, 1), (2, '옆', 'audio/mpeg', x'02', 1, 0);
+      insert into voice_audio values ('옆', 'M1', 'audio/mpeg', x'03', 1);
+    `);
+    sqlite.close();
+
+    const db = openDb(file);
+    expect(db.$client.prepare("select card_id, tts_version from card_audio order by card_id").all()).toEqual([
+      { card_id: 1, tts_version: 1 },
+      { card_id: 2, tts_version: 3 },
+    ]);
+    expect(db.$client.prepare("select text, tts_version from voice_audio").all()).toEqual([{ text: "옆", tts_version: 3 }]);
+    db.$client.close();
     rmSync(dir, { recursive: true });
   });
 });

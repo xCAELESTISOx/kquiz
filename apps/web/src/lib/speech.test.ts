@@ -56,7 +56,8 @@ async function load(fetch: (url: string) => Promise<Response>) {
     constructor(public text: string) {}
   });
   const speech = await import("./speech");
-  return { system, ...speech };
+  const audio = await import("./audio");
+  return { system, audio, ...speech };
 }
 
 const mp3 = () => new Response(new Blob(["mp3"]), { status: 200 });
@@ -79,6 +80,39 @@ describe("loadAudio", () => {
   it("reports a recording the server doesn't have", async () => {
     const { loadAudio } = await load(async () => new Response("", { status: 404 }));
     expect(await loadAudio(card, [0])).toBe("missing");
+  });
+
+  it("checks a kept clip with the server once per launch and takes a recording made again", async () => {
+    const store = new Map<string, Response>();
+    vi.stubGlobal("caches", {
+      open: async () => ({
+        match: async (key: string) => store.get(key)?.clone(),
+        put: async (key: string, res: Response) => void store.set(key, res),
+        delete: async (key: string) => store.delete(key),
+        keys: async () => [],
+      }),
+      delete: async () => true,
+    });
+    const sent: (string | null)[] = [];
+    let etag = '"1-100"';
+    const { loadAudio } = await load(async (_url, init?: RequestInit) => {
+      const asked = new Headers(init?.headers).get("if-none-match");
+      sent.push(asked);
+      if (asked === etag) return new Response(null, { status: 304 });
+      return new Response(new Blob([`mp3 ${etag}`]), { status: 200, headers: { etag, "cache-control": "private, no-cache" } });
+    });
+    expect(await (await loadAudio(card, [0]) as Blob).text()).toBe('mp3 "1-100"');
+    expect(await (await loadAudio(card, [0]) as Blob).text()).toBe('mp3 "1-100"');
+    // Checked once, then trusted for the rest of the launch.
+    expect(await (await loadAudio(card, [0]) as Blob).text()).toBe('mp3 "1-100"');
+    expect(sent).toEqual([null, '"1-100"']);
+
+    // Made again with a newer TTS version: the next launch gets it.
+    etag = '"1-200"';
+    vi.resetModules();
+    const fresh = await import("./speech");
+    expect(await (await fresh.loadAudio(card, [0]) as Blob).text()).toBe('mp3 "1-200"');
+    expect(await (await fresh.loadAudio(card, [0]) as Blob).text()).toBe('mp3 "1-200"');
   });
 
   it("gives up after the last try", async () => {
@@ -106,6 +140,19 @@ describe("speak", () => {
     for (const c of cards) speak(c);
     await flush();
     expect(FakeAudio.plays).toHaveLength(30);
+    expect(FakeAudio.made).toBe(1);
+  });
+
+  it("shares the element with practice clips and takes", async () => {
+    const { speak, audio } = await load(async () => mp3());
+    audio.preload("/api/practice/audio?text=a");
+    await flush();
+    speak(card);
+    await flush();
+    expect(await audio.play("/api/practice/audio?text=a")).toBe(true);
+    audio.playOnce("blob:take");
+    await flush();
+    expect(FakeAudio.plays.map((p) => p.src)).toEqual(["/api/cards/1/audio", "blob:clip", "blob:take"]);
     expect(FakeAudio.made).toBe(1);
   });
 

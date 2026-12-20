@@ -19,7 +19,9 @@ export function practiceRoutes(db: Db, now: () => Date) {
     if (voice !== undefined && !isExtraVoice(voice)) return c.json({ error: "not_found" }, 404);
     const audio = !text.success ? undefined : voice ? getVoiceAudio(db, text.data, voice) : getSpeechAudio(db, text.data);
     if (!audio) return c.json({ error: "not_found" }, 404);
-    const headers = { "cache-control": "private, max-age=86400", etag: audio.etag };
+    // A recording of an outdated TTS version (ttsVersion.ts) is played but not kept.
+    const provisional = "provisional" in audio && audio.provisional;
+    const headers = { "cache-control": provisional ? "private, no-store" : "private, max-age=86400", etag: audio.etag };
     if (c.req.header("if-none-match") === audio.etag) return c.body(null, 304, headers);
     return c.body(audio.data as Uint8Array<ArrayBuffer>, 200, { ...headers, "content-type": audio.mime });
   });

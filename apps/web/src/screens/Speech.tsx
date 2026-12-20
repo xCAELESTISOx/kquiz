@@ -2,14 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import { CardImage, pictureHelps } from "../ui/CardImage";
 import { api, ApiError, submitReview } from "../lib/api";
 import { logAnswer } from "../lib/sessionLog";
-import { playOnce } from "../lib/audioSession";
+import { playOnce } from "../lib/audio";
 import { clozeFor } from "../lib/cloze";
 import { useLeechIds } from "../lib/leeches";
 import { describeErrors, segments, verdict } from "../lib/pronunciation";
 import { canRecord, MAX_SECONDS, Recorder, RecorderFailure, type RecorderError } from "../lib/recorder";
 import { wordsWord } from "../lib/plural";
 import { groupHash } from "../lib/router";
-import { cardAudioUrl, useIntonation } from "../lib/practice";
+import { useIntonation } from "../lib/practice";
 import { canSpeak, preloadSpeech, speak } from "../lib/speech";
 import type { Card, GroupFilter, QueueItem, RatingName, ScoreResult } from "../lib/types";
 import { HiddenTranslation } from "../ui/HiddenTranslation";
@@ -162,7 +162,7 @@ export function SpeechCard({
   const cloze = useMemo(() => clozeFor(item), [item]);
   const families = useFamily(card);
   const leeches = useLeechIds("speech");
-  const intonation = useIntonation(cardAudioUrl(card.id), takeWav);
+  const intonation = useIntonation({ card }, takeWav);
 
   const stop = useCallback(async () => {
     const r = recorder.current;

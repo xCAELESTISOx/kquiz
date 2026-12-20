@@ -3,6 +3,7 @@ import { audioWorker, BadTextError, httpSpeaker, type Speaker } from "./cardAudi
 import { createCards } from "./cardStore.js";
 import { cardAudio, cards, users } from "./db/schema.js";
 import { testApp } from "./testing.js";
+import { TTS_VERSION } from "./ttsVersion.js";
 import { OWNER_ID } from "./users.js";
 
 const mp3 = (text: string) => new TextEncoder().encode(`mp3:${text}`);
@@ -107,11 +108,11 @@ describe("card audio", () => {
     for (const id of ids) expect((await t.request(`/cards/${id}/audio`)).status).toBe(200);
   });
 
-  it("makes a recording marked for redo again, playing the old one meanwhile without letting the app keep it", async () => {
+  it("makes a recording of an outdated TTS version again, playing the old one meanwhile without letting the app keep it", async () => {
     const t = await withCards("책", "책상");
     const worker = audioWorker(t.db, fakeSpeaker().speaker, () => t.clock.now, []);
     expect(await worker.runOnce()).toBe(2);
-    t.db.update(cardAudio).set({ redo: true }).run();
+    t.db.update(cardAudio).set({ ttsVersion: 1 }).run();
 
     const old = await t.request(`/cards/${t.ids[0]}/audio`);
     expect(old.status).toBe(200);
@@ -126,6 +127,21 @@ describe("card audio", () => {
     expect(await redo.runOnce()).toBe(0);
     const fresh = await t.request(`/cards/${t.ids[0]}/audio`);
     expect(fresh.headers.get("cache-control")).toBe("private, no-cache");
+  });
+
+  it("leaves a sentence alone when only single words were fixed", async () => {
+    const t = await withCards("책", "책을 읽습니다");
+    const worker = audioWorker(t.db, fakeSpeaker().speaker, () => t.clock.now, []);
+    expect(await worker.runOnce()).toBe(2);
+    // Made before versions 2 and 3, which were about single words said twice.
+    t.db.update(cardAudio).set({ ttsVersion: 1 }).run();
+    expect((await t.request(`/cards/${t.ids[1]}/audio`)).headers.get("cache-control")).toBe("private, no-cache");
+
+    const again = fakeSpeaker();
+    const remake = audioWorker(t.db, again.speaker, () => t.clock.now, []);
+    while ((await remake.runOnce()) > 0);
+    expect(again.calls).toEqual(["책"]);
+    expect(t.db.select({ v: cardAudio.ttsVersion }).from(cardAudio).all().map((r) => r.v).sort()).toEqual([1, TTS_VERSION]);
   });
 
   it("stops a pass while the scorer is down and skips texts it refuses", async () => {
