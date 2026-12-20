@@ -1,25 +1,32 @@
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect, type ReactNode } from "react";
 import { flushPendingReviews, releaseHeldReview } from "./lib/api";
 import { useLocation } from "./lib/router";
 import { hideSplash } from "./lib/splash";
-import { AccessScreen } from "./screens/Access";
-import { PicturesScreen } from "./screens/Pictures";
 import { AddScreen } from "./screens/Add";
-import { InviteScreen } from "./screens/Invite";
-import { GrammarScreen } from "./screens/Grammar";
 import { LearnScreen } from "./screens/Learn";
-import { LeechesScreen } from "./screens/Leeches";
 import { CardScreen } from "./screens/Card";
 import { CardsScreen } from "./screens/Cards";
 import { ChoiceScreen } from "./screens/Choice";
-import { LoginScreen } from "./screens/Login";
 import { ReviewScreen } from "./screens/Review";
-import { ShadowingScreen } from "./screens/Shadowing";
-import { SoundsScreen } from "./screens/Sounds";
 import { SpeechScreen } from "./screens/Speech";
-import { StatsScreen } from "./screens/Stats";
 import { TodayScreen } from "./screens/Today";
 import { TabBar } from "./ui/TabBar";
+
+// Screens opened now and then load on first visit, each in a chunk of its own with what only it
+// needs (passkeys, unzip, grammar forms): the start of the app, Today and a session, stays small.
+// The service worker precaches every chunk, so they open at once after the first launch.
+const AccessScreen = lazy(() => import("./screens/Access").then((m) => ({ default: m.AccessScreen })));
+const GrammarScreen = lazy(() => import("./screens/Grammar").then((m) => ({ default: m.GrammarScreen })));
+const InviteScreen = lazy(() => import("./screens/Invite").then((m) => ({ default: m.InviteScreen })));
+const LeechesScreen = lazy(() => import("./screens/Leeches").then((m) => ({ default: m.LeechesScreen })));
+const LoginScreen = lazy(() => import("./screens/Login").then((m) => ({ default: m.LoginScreen })));
+const PicturesScreen = lazy(() => import("./screens/Pictures").then((m) => ({ default: m.PicturesScreen })));
+const ShadowingScreen = lazy(() => import("./screens/Shadowing").then((m) => ({ default: m.ShadowingScreen })));
+const SoundsScreen = lazy(() => import("./screens/Sounds").then((m) => ({ default: m.SoundsScreen })));
+const StatsScreen = lazy(() => import("./screens/Stats").then((m) => ({ default: m.StatsScreen })));
+
+/** Nothing while a lazy screen's chunk loads: it takes a moment, a spinner would only flash. */
+const Lazy = ({ children }: { children: ReactNode }) => <Suspense fallback={null}>{children}</Suspense>;
 
 export function App() {
   const { route, param, group, root, all } = useLocation();
@@ -39,8 +46,8 @@ export function App() {
     return () => removeEventListener("online", onOnline);
   }, []);
 
-  if (route === "login") return <LoginScreen />;
-  if (route === "invite") return <InviteScreen code={param!} />;
+  if (route === "login") return <Lazy><LoginScreen /></Lazy>;
+  if (route === "invite") return <Lazy><InviteScreen code={param!} /></Lazy>;
   // A group gets a fresh screen per filter, so going from one tag to another starts over.
   const groupKey = group && JSON.stringify(group);
   if (route === "review") return <ReviewScreen key={`meaning${groupKey}`} mode="meaning" group={group} />;
@@ -49,12 +56,12 @@ export function App() {
     return param ? <LearnScreen key={param} id={Number(param)} /> : <LearnScreen key={`group${groupKey}`} group={group} />;
   // "Learn" on Today: new words and reviews together, a stretch of answers at a time.
   if (route === "session") return <ReviewScreen key="session" mode="mixed" all session />;
-  if (route === "grammar") return <GrammarScreen />;
+  if (route === "grammar") return <Lazy><GrammarScreen /></Lazy>;
   if (route === "mix") return <ReviewScreen key={`mixed${groupKey}${all ? ":all" : ""}`} mode="mixed" group={group} all={all} />;
   if (route === "speech") return <SpeechScreen key={`speech${groupKey}`} group={group} />;
   if (route === "choose") return <ChoiceScreen key={`choose${groupKey}`} group={group} />;
-  if (route === "shadow") return <ShadowingScreen />;
-  if (route === "sounds") return <SoundsScreen />;
+  if (route === "shadow") return <Lazy><ShadowingScreen /></Lazy>;
+  if (route === "sounds") return <Lazy><SoundsScreen /></Lazy>;
 
   return (
     <div className="shell">
@@ -65,13 +72,13 @@ export function App() {
       ) : route === "card" ? (
         <CardScreen key={param} id={Number(param)} />
       ) : route === "stats" ? (
-        <StatsScreen />
+        <Lazy><StatsScreen /></Lazy>
       ) : route === "leeches" ? (
-        <LeechesScreen />
+        <Lazy><LeechesScreen /></Lazy>
       ) : route === "access" ? (
-        <AccessScreen />
+        <Lazy><AccessScreen /></Lazy>
       ) : route === "pictures" ? (
-        <PicturesScreen />
+        <Lazy><PicturesScreen /></Lazy>
       ) : (
         <TodayScreen />
       )}

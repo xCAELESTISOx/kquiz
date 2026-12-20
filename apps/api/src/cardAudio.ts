@@ -8,6 +8,7 @@ import { and, asc, eq, isNull, ne, notInArray, or, sql } from "drizzle-orm";
 import type { Db } from "./db/client.js";
 import { cardAudio, cards, speechAudio } from "./db/schema.js";
 import { nextTextWithoutAudio, saveSpeechAudio } from "./practice.js";
+import { currentSql, outdatedSql, TTS_VERSION } from "./ttsVersion.js";
 import { OWNER_ID } from "./users.js";
 import { EXTRA_VOICES, getVoiceAudio, nextVoiceJob, saveVoiceAudio, type ExtraVoice } from "./voices.js";
 
@@ -43,7 +44,7 @@ export type StoredAudio = {
   data: Uint8Array;
   mime: string;
   etag: string;
-  /** Still to be made again (card_audio.redo): the app plays it but doesn't keep it. */
+  /** Made by an outdated TTS version and still to be made again: the app plays it but doesn't keep it. */
   provisional?: boolean;
 };
 
@@ -57,12 +58,17 @@ export function getCardAudio(db: Db, userId: number, cardId: number, voice?: Ext
     return card && getVoiceAudio(db, card.korean, voice);
   }
   const row = db
-    .select({ data: cardAudio.data, mime: cardAudio.mime, createdAt: cardAudio.createdAt, redo: cardAudio.redo })
+    .select({
+      data: cardAudio.data,
+      mime: cardAudio.mime,
+      createdAt: cardAudio.createdAt,
+      outdated: outdatedSql(cardAudio.text, cardAudio.ttsVersion).mapWith(Boolean),
+    })
     .from(cardAudio)
     .innerJoin(cards, and(eq(cards.id, cardAudio.cardId), eq(cards.korean, cardAudio.text)))
     .where(and(eq(cardAudio.cardId, cardId), eq(cards.userId, userId)))
     .get();
-  if (row) return { data: row.data, mime: row.mime, etag: `"${cardId}-${row.createdAt.getTime()}"`, provisional: row.redo };
+  if (row) return { data: row.data, mime: row.mime, etag: `"${cardId}-${row.createdAt.getTime()}"`, provisional: row.outdated };
   // A word re-added or reworded to a text the library already has: served at once, before the
   // worker has copied it to the card, so the app never falls back to the phone's voice for it.
   const card = db.select({ korean: cards.korean }).from(cards).where(and(eq(cards.id, cardId), eq(cards.userId, userId))).get();
@@ -85,13 +91,13 @@ export function nextCardWithoutAudio(db: Db, skip: number[] = []): { id: number;
     .get();
 }
 
-/** The oldest card whose recording is to be made again (0025_redo_single_words.sql), owner's first. */
-export function nextCardToRedo(db: Db, skip: number[] = []): { id: number; korean: string } | undefined {
+/** The oldest card whose recording was made by an outdated TTS version (ttsVersion.ts), owner's first. */
+export function nextOutdatedCard(db: Db, skip: number[] = []): { id: number; korean: string } | undefined {
   return db
     .select({ id: cards.id, korean: cards.korean })
     .from(cards)
     .innerJoin(cardAudio, and(eq(cardAudio.cardId, cards.id), eq(cardAudio.text, cards.korean)))
-    .where(and(eq(cardAudio.redo, true), skip.length ? notInArray(cards.id, skip) : undefined))
+    .where(and(outdatedSql(cardAudio.text, cardAudio.ttsVersion), skip.length ? notInArray(cards.id, skip) : undefined))
     .orderBy(sql`${cards.userId} <> ${OWNER_ID}`, asc(cards.id))
     .limit(1)
     .get();
@@ -106,7 +112,7 @@ export function audioForText(db: Db, text: string): Uint8Array | undefined {
     db
       .select({ data: cardAudio.data })
       .from(cardAudio)
-      .where(and(eq(cardAudio.text, text), eq(cardAudio.redo, false)))
+      .where(and(eq(cardAudio.text, text), currentSql(cardAudio.text, cardAudio.ttsVersion)))
       .limit(1)
       .get()?.data ??
     db.select({ data: speechAudio.data }).from(speechAudio).where(eq(speechAudio.text, text)).get()?.data
@@ -114,7 +120,7 @@ export function audioForText(db: Db, text: string): Uint8Array | undefined {
 }
 
 export function saveCardAudio(db: Db, cardId: number, text: string, data: Uint8Array, now: Date) {
-  const values = { text, mime: "audio/mpeg", data: Buffer.from(data), createdAt: now, redo: false };
+  const values = { text, mime: "audio/mpeg", data: Buffer.from(data), createdAt: now, ttsVersion: TTS_VERSION };
   db.insert(cardAudio)
     .values({ cardId, ...values })
     .onConflictDoUpdate({ target: cardAudio.cardId, set: values })
@@ -165,7 +171,7 @@ export function audioWorker(
       };
     }
     // A recording to make again: never the library's copy, which may be the same doubled take.
-    const redo = nextCardToRedo(db, skipCards);
+    const redo = nextOutdatedCard(db, skipCards);
     if (redo) {
       return {
         key: `card:${redo.id}`,

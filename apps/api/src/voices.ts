@@ -5,6 +5,7 @@
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "./db/client.js";
 import { cards, soundDrills, voiceAudio } from "./db/schema.js";
+import { currentSql, outdatedSql, TTS_VERSION } from "./ttsVersion.js";
 import { OWNER_ID } from "./users.js";
 
 /**
@@ -33,8 +34,11 @@ export function wantedVoiceTexts(db: Db): string[] {
   return [...texts];
 }
 
-/** The extra voices each text already has. */
-export function voicesFor(db: Db, texts: string[]): Map<string, ExtraVoice[]> {
+/**
+ * The extra voices each text already has; with `currentOnly`, leaving out recordings of an outdated
+ * TTS version (those still play until they are made again).
+ */
+export function voicesFor(db: Db, texts: string[], currentOnly = false): Map<string, ExtraVoice[]> {
   const voices = new Map<string, ExtraVoice[]>();
   const unique = [...new Set(texts)];
   // Chunks keep the IN list well under SQLite's variable limit.
@@ -42,7 +46,12 @@ export function voicesFor(db: Db, texts: string[]): Map<string, ExtraVoice[]> {
     const rows = db
       .select({ text: voiceAudio.text, voice: voiceAudio.voice })
       .from(voiceAudio)
-      .where(inArray(voiceAudio.text, unique.slice(i, i + 500)))
+      .where(
+        and(
+          inArray(voiceAudio.text, unique.slice(i, i + 500)),
+          currentOnly ? currentSql(voiceAudio.text, voiceAudio.ttsVersion) : undefined,
+        ),
+      )
       .all();
     for (const { text, voice } of rows) {
       if (isExtraVoice(voice)) voices.set(text, [...(voices.get(text) ?? []), voice]);
@@ -52,7 +61,7 @@ export function voicesFor(db: Db, texts: string[]): Map<string, ExtraVoice[]> {
   return voices;
 }
 
-/** The first wanted text and voice without audio, skipping keys `voice:text` in `skip`. */
+/** The first wanted text and voice without audio of the current TTS version, skipping keys `voice:text` in `skip`. */
 export function nextVoiceJob(
   db: Db,
   skip: Set<string> = new Set(),
@@ -62,7 +71,7 @@ export function nextVoiceJob(
   const wanted = wantedVoiceTexts(db);
   for (let i = 0; i < wanted.length; i += 500) {
     const chunk = wanted.slice(i, i + 500);
-    const have = voicesFor(db, chunk);
+    const have = voicesFor(db, chunk, true);
     for (const text of chunk) {
       const voice = voices.find((v) => !have.get(text)?.includes(v) && !skip.has(`${v}:${text}`));
       if (voice) return { text, voice };
@@ -72,7 +81,7 @@ export function nextVoiceJob(
 }
 
 export function saveVoiceAudio(db: Db, text: string, voice: ExtraVoice, data: Uint8Array, now: Date) {
-  const values = { mime: "audio/mpeg", data: Buffer.from(data), createdAt: now };
+  const values = { mime: "audio/mpeg", data: Buffer.from(data), createdAt: now, ttsVersion: TTS_VERSION };
   db.insert(voiceAudio)
     .values({ text, voice, ...values })
     .onConflictDoUpdate({ target: [voiceAudio.text, voiceAudio.voice], set: values })
@@ -81,10 +90,22 @@ export function saveVoiceAudio(db: Db, text: string, voice: ExtraVoice, data: Ui
 
 export function getVoiceAudio(db: Db, text: string, voice: ExtraVoice) {
   const row = db
-    .select()
+    .select({
+      data: voiceAudio.data,
+      mime: voiceAudio.mime,
+      createdAt: voiceAudio.createdAt,
+      outdated: outdatedSql(voiceAudio.text, voiceAudio.ttsVersion).mapWith(Boolean),
+    })
     .from(voiceAudio)
     .where(and(eq(voiceAudio.text, text), eq(voiceAudio.voice, voice)))
     .get();
-  return row && { data: row.data, mime: row.mime, etag: `"${voice}-${row.createdAt.getTime()}-${row.data.length}"` };
+  return (
+    row && {
+      data: row.data,
+      mime: row.mime,
+      etag: `"${voice}-${row.createdAt.getTime()}-${row.data.length}"`,
+      provisional: row.outdated,
+    }
+  );
 }
 

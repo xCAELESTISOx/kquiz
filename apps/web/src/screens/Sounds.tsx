@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
-import { buildRound, play, practice, preload, stopPlayback, textAudioUrl, type Drill, type Trial } from "../lib/practice";
+import { play, preload, stopPlayback } from "../lib/audio";
+import { buildRound, practice, textAudioUrl, type Drill, type Trial } from "../lib/practice";
 import { navigate } from "../lib/router";
 import { CloseIcon } from "../ui/icons";
 import { EarIcon } from "../ui/practiceIcons";

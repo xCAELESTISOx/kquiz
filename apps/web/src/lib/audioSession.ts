@@ -21,8 +21,8 @@ export const leaveRecording = () => setSession("auto");
 const watched = new WeakSet<HTMLAudioElement>();
 
 /**
- * Unloads a short clip once it stops, so it leaves the lock screen player. The source is kept on
- * `data-src`; `resume` puts it back before the next play.
+ * Unloads a short clip once it stops, so it leaves the lock screen player. Every play sets the
+ * source again (lib/audio.ts).
  */
 export function shortClip(audio: HTMLAudioElement): HTMLAudioElement {
   if (watched.has(audio)) return audio;
@@ -30,7 +30,6 @@ export function shortClip(audio: HTMLAudioElement): HTMLAudioElement {
   audio.addEventListener("pause", () => {
     // pause() right before play() of the same clip: it is playing again by now.
     if (!audio.paused || !audio.getAttribute("src")) return;
-    audio.dataset.src = audio.src;
     audio.removeAttribute("src");
     audio.load();
     try {
@@ -43,30 +42,4 @@ export function shortClip(audio: HTMLAudioElement): HTMLAudioElement {
     }
   });
   return audio;
-}
-
-/** Restores a clip unloaded by `shortClip`; call before play(). */
-export function resume(audio: HTMLAudioElement) {
-  if (!audio.getAttribute("src") && audio.dataset.src) audio.src = audio.dataset.src;
-}
-
-/**
- * Lets go of an element no longer used: without a source iOS frees its player now, not whenever the
- * element is garbage collected.
- */
-export function release(audio: HTMLAudioElement) {
-  audio.pause();
-  audio.removeAttribute("src");
-  delete audio.dataset.src;
-  audio.load();
-}
-
-let once: HTMLAudioElement | undefined;
-
-/** Plays a one-off clip, such as the user's own take, through one element kept for that. */
-export function playOnce(url: string) {
-  once ??= shortClip(new Audio());
-  once.pause();
-  once.src = url;
-  void once.play().catch(() => {});
 }

@@ -405,11 +405,9 @@ export function wavSamples(wav: Uint8Array): { samples: Float32Array; rate: numb
   return { samples, rate };
 }
 
-/** Fetches and decodes reference audio (MP3) to mono samples at RATE; undefined if it is not there. */
-export async function loadReference(url: string): Promise<Float32Array | undefined> {
-  const res = await fetch(url, { credentials: "same-origin" });
-  if (!res.ok) return undefined;
-  const data = await res.arrayBuffer();
+/** Decodes reference audio (MP3) to mono samples at RATE. */
+export async function decodeReference(mp3: Blob): Promise<Float32Array> {
+  const data = await mp3.arrayBuffer();
   // An offline context decodes without a user gesture and resamples on the way.
   const ctx = new OfflineAudioContext(1, 1, 16_000);
   const buffer = await ctx.decodeAudioData(data);
