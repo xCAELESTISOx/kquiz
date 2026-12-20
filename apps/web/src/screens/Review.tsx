@@ -68,6 +68,7 @@ export function ReviewScreen({
   all,
   session,
   only,
+  focus,
 }: {
   mode: Extract<QueueMode, "meaning" | "listening" | "mixed">;
   group?: GroupFilter;
@@ -77,6 +78,8 @@ export function ReviewScreen({
   session?: boolean;
   /** Mixed, one way only: the speech schedule said aloud ("Aloud") or picked from options ("Choose from options"). */
   only?: "aloud" | "choice";
+  /** A session on some words only: "Learn" on a card, or on a group picked on the cards screen. */
+  focus?: Focus;
 }) {
   // Where the session stands (lib/sessionMachine.ts). The ref is the latest state, read by the
   // handlers so a tap acts on what is on screen and plays the next card inside itself.
@@ -110,6 +113,9 @@ export function ReviewScreen({
   const [kinds, setKinds] = useState<ReadonlySet<MixKind> | undefined>(() =>
     only ? new Set([only]) : all ? everyKind(group?.kind === "phrase") : undefined,
   );
+  // A session on some words: their ids, once looked up, and where the session was opened from.
+  const words = useRef<number[]>(undefined);
+  const from = focus && focusFrom(focus);
   // "Can't listen now" is offered where reviews come in other ways too, not in a listening review, which is all by ear.
   const mayGoDeaf = !!session || mode === "mixed";
 
@@ -147,11 +153,17 @@ export function ReviewScreen({
     const modes = kinds && serverModes(kinds);
     // Left (or loaded again, as React does in development) before the answer came: it is dropped.
     let live = true;
-    Promise.all([
-      group ? api.group(mode, group, modes) : api.queue(mode, mode === "mixed" ? 200 : undefined, modes),
-      session ? api.learning(currentLogId()) : { items: [], pool: 0 },
-      session ? api.extra(SESSION_TASKS).catch(() => ({ items: [] as QueueItem[] })) : { items: [] as QueueItem[] },
-    ]).then(
+    (focus ? focusIds(focus) : Promise.resolve(undefined))
+      .then((only) => {
+        words.current = only;
+        if (only && !only.length) throw new Error("Nothing to learn here: these cards are paused.");
+        return Promise.all([
+          group ? api.group(mode, group, modes) : api.queue(mode, mode === "mixed" ? 200 : undefined, modes).then(({ items }) => ({ items: only ? items.filter((i) => only.includes(i.card.id)) : items })),
+          session ? api.learning(currentLogId(), only) : { items: [], pool: 0 },
+          session ? api.extra(SESSION_TASKS, only).catch(() => ({ items: [] as QueueItem[] })) : { items: [] as QueueItem[] },
+        ]);
+      })
+      .then(
       async ([{ items: got }, learning, { items: extras }]) => {
         const start = startRound(machine.current!, { got, learning, extras, hear: canSpeak() });
         // Every picture the session may show, fetched now so none waits on the network later:
@@ -335,7 +347,7 @@ export function ReviewScreen({
       advance(dispatch(event));
       if (!sendsToServer(item)) return;
       const typeNext = typesNext(item, ok);
-      api.answerLearning(word.id, ok).then(
+      api.answerLearning(word.id, ok, words.current).then(
         (answer) => {
           logServer(logged, `${answer.status}${"step" in answer && answer.step !== undefined ? ` step ${answer.step}` : ""}`);
           const met = machine.current!.metNew;
@@ -367,7 +379,7 @@ export function ReviewScreen({
     logEvent("skip-new", { korean: word.korean });
     setSkipping(true);
     api
-      .skipLearning(word.id)
+      .skipLearning(word.id, words.current)
       .then(
         (res) => {
           logServer(logged, res.next ? `skipped, next ${res.next.card.korean}` : "skipped");
@@ -472,6 +484,7 @@ export function ReviewScreen({
     <main className="review">
       <QueueHeader
         closeLabel={mode === "listening" ? "End listening practice" : only ? "End practice" : "End review"}
+        closeHref={from?.href}
         progress={progress}
         count={session ? (pause ? "" : fixing ? `${right} / ${mistakes.length}` : counted) : mode !== "mixed" || kinds ? `${Math.min(done, total)} / ${total}` : ""}
         now={done}
@@ -508,7 +521,7 @@ export function ReviewScreen({
 
       {fixIntro && <FixIntro mistakes={mistakes} onStart={startFixes} />}
 
-      {summary && <SessionDone {...learnt} onMore={more} empty={exhausted(m)} press={longPress} />}
+      {summary && <SessionDone {...learnt} onMore={more} empty={exhausted(m)} held={focus ? m.held : 0} back={from} press={longPress} />}
 
       {!session && queue && !card && (
         <Finished press={longPress}>
@@ -598,4 +611,22 @@ export function ReviewScreen({
       )}
     </main>
   );
+}
+
+/** "Learn" on one card, or on a group picked on the cards screen. */
+export type Focus = { card: number } | { group: GroupFilter };
+
+/** The words of a focus, but the paused ones. */
+async function focusIds(focus: Focus): Promise<number[]> {
+  if ("card" in focus) return [focus.card];
+  const { cards } = await api.cards({ ...focus.group, limit: 200 });
+  return cards.filter((c) => !c.suspended).map((c) => c.id);
+}
+
+/** Where a session on some words was opened from: the card, or the list the group was picked from. */
+function focusFrom(focus: Focus): { href: string; label: string } {
+  if ("card" in focus) return { href: `#/cards/${focus.card}`, label: "Back to the card" };
+  const { group } = focus;
+  const path = group.status === "queued" ? "#/cards/queued" : group.kind === "phrase" ? "#/cards/phrases" : "#/cards";
+  return { href: group.root ? `${path}?root=${encodeURIComponent(group.root)}` : path, label: "Back to cards" };
 }

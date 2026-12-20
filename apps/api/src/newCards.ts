@@ -35,8 +35,6 @@ export const CHECK_AFTER = 3 * 3_600_000;
 type Writer = Pick<Db, "insert" | "update">;
 
 const HOUR = 3_600_000;
-/** A word missed while learning comes back this much later the same day (or at midnight, if sooner). */
-export const SHAKY_DELAY = 2 * HOUR;
 
 /** Puts cards into reviews with fresh schedules in every mode, due at `due` (now by default). */
 export function introduce(tx: Writer, ids: number[], how: "direct" | "daily" | "early" | "learned", now: Date, due = now) {
@@ -170,14 +168,14 @@ const checkTime = (now: Date) => new Date(now.getTime() - CHECK_AFTER);
 type Counts = { active: number; passed: number; checks: number; pool: number };
 
 /** Unfinished words: on the ladder, up it and waiting (and of those, due for their check), and the pool. */
-function counts(db: Pick<Db, "select">, userId: number, now: Date): Counts {
+function counts(db: Pick<Db, "select">, userId: number, now: Date, focus?: readonly number[]): Counts {
   const n = (where: ReturnType<typeof and>) =>
     db.select({ n: sql<number>`count(*)` }).from(cards).where(where).get()?.n ?? 0;
   return {
-    active: n(and(waiting(userId), isNotNull(cards.learningAt), isNull(cards.learnPassedAt))),
-    passed: n(and(waiting(userId), isNotNull(cards.learnPassedAt))),
-    checks: n(and(waiting(userId), isNotNull(cards.learnPassedAt), lte(cards.learnPassedAt, checkTime(now)))),
-    pool: n(and(waiting(userId), isNull(cards.learningAt), isNull(cards.learnPassedAt))),
+    active: n(and(waiting(userId, focus), isNotNull(cards.learningAt), isNull(cards.learnPassedAt))),
+    passed: n(and(waiting(userId, focus), isNotNull(cards.learnPassedAt))),
+    checks: n(and(waiting(userId, focus), isNotNull(cards.learnPassedAt), lte(cards.learnPassedAt, checkTime(now)))),
+    pool: n(and(waiting(userId, focus), isNull(cards.learningAt), isNull(cards.learnPassedAt))),
   };
 }
 
@@ -198,39 +196,45 @@ export type LearningItem = { card: CardDto; step: number | "check"; met?: boolea
 /** How many words ahead in the pool a session looks for pictures to fetch early: more than a long session meets. */
 const UPCOMING = 12;
 
-const waiting = (userId: number) =>
-  and(eq(cards.userId, userId), isNull(cards.introducedAt), eq(cards.suspended, false));
+/**
+ * New words not learned yet, not paused; `focus`: only these ("Learn" on a card or a group of cards
+ * in the app runs a session on them alone, with the ladder and the rules of any other).
+ */
+const waiting = (userId: number, focus?: readonly number[]) =>
+  and(eq(cards.userId, userId), isNull(cards.introducedAt), eq(cards.suspended, false), focus ? inArray(cards.id, [...focus]) : undefined);
 
 /**
  * The new words for a session: the ones due for their check, then the ones being learned, and new
  * ones from the pool (oldest added first) only where there is room for them. `pool` is how many more wait after them.
+ * `focus`: only these words; the ladder's room is counted among them.
  */
 export function learningWords(
   db: Db,
   userId: number,
   now: Date,
   session?: string,
+  focus?: readonly number[],
 ): { items: LearningItem[]; pool: number; upcoming: string[]; newLeft: number } {
   return db.transaction((tx) => {
     const checks = tx
       .select()
       .from(cards)
-      .where(and(waiting(userId), isNotNull(cards.learnPassedAt), lte(cards.learnPassedAt, checkTime(now))))
+      .where(and(waiting(userId, focus), isNotNull(cards.learnPassedAt), lte(cards.learnPassedAt, checkTime(now))))
       .orderBy(asc(cards.learnPassedAt))
       .all();
     const active = tx
       .select()
       .from(cards)
-      .where(and(waiting(userId), isNotNull(cards.learningAt), isNull(cards.learnPassedAt)))
+      .where(and(waiting(userId, focus), isNotNull(cards.learningAt), isNull(cards.learnPassedAt)))
       .orderBy(asc(cards.learningAt), asc(cards.id))
       .all();
-    const free = room(counts(tx, userId, now));
-    if (free > 0) active.push(...pick(tx, userId, free, now));
+    const free = room(counts(tx, userId, now, focus));
+    if (free > 0) active.push(...pick(tx, userId, free, now, undefined, focus));
     const pool =
       tx
         .select({ n: sql<number>`count(*)` })
         .from(cards)
-        .where(and(waiting(userId), isNull(cards.learningAt), isNull(cards.learnPassedAt)))
+        .where(and(waiting(userId, focus), isNull(cards.learningAt), isNull(cards.learnPassedAt)))
         .get()?.n ?? 0;
     const items = [
       ...checks.map((row): LearningItem => ({ card: toCardDto(row), step: "check" })),
@@ -245,7 +249,7 @@ export function learningWords(
     const upcoming = tx
       .select()
       .from(cards)
-      .where(and(waiting(userId), isNull(cards.learningAt), isNull(cards.learnPassedAt)))
+      .where(and(waiting(userId, focus), isNull(cards.learningAt), isNull(cards.learnPassedAt)))
       .orderBy(...poolOrder)
       .limit(UPCOMING)
       .all()
@@ -257,11 +261,11 @@ export function learningWords(
 }
 
 /** Takes the next `n` words from the pool (oldest added first) into learning, `except` one just skipped. */
-function pick(tx: Db | Tx, userId: number, n: number, now: Date, except?: number) {
+function pick(tx: Db | Tx, userId: number, n: number, now: Date, except?: number, focus?: readonly number[]) {
   const rows = tx
     .select()
     .from(cards)
-    .where(and(waiting(userId), isNull(cards.learningAt), isNull(cards.learnPassedAt), except === undefined ? undefined : ne(cards.id, except)))
+    .where(and(waiting(userId, focus), isNull(cards.learningAt), isNull(cards.learnPassedAt), except === undefined ? undefined : ne(cards.id, except)))
     .orderBy(...poolOrder)
     .limit(n)
     .all();
@@ -286,7 +290,7 @@ export type LearnAnswer =
  * it waits for its check and the next word from the pool takes its place (`next`). Its check right,
  * it enters reviews, due at the next midnight; wrong, it is back on the ladder's last step.
  */
-export function answerLearning(db: Db, userId: number, id: number, ok: boolean, now: Date, timeZone: string): LearnAnswer {
+export function answerLearning(db: Db, userId: number, id: number, ok: boolean, now: Date, timeZone: string, focus?: readonly number[]): LearnAnswer {
   return db.transaction((tx) => {
     const row = tx.select().from(cards).where(and(eq(cards.id, id), eq(cards.userId, userId))).get();
     if (!row) return { status: "not_found" };
@@ -310,8 +314,8 @@ export function answerLearning(db: Db, userId: number, id: number, ok: boolean, 
       return { status: "climbed", step };
     }
     tx.update(cards).set({ learnStep: step, learnPassedAt: now, learningAt: null, learnMetAt: row.learnMetAt ?? now }).where(where).run();
-    // Its place on the ladder goes to the next new word.
-    const [next] = room(counts(tx, userId, now)) > 0 ? pick(tx, userId, 1, now) : [];
+    // Its place on the ladder goes to the next new word (of the focus, in a session on some words).
+    const [next] = room(counts(tx, userId, now, focus)) > 0 ? pick(tx, userId, 1, now, undefined, focus) : [];
     return { status: "passed", next: next ? { card: withSimilar(tx, userId, [toCardDto(next)])[0]!, step: 0 } : null };
   });
 }
@@ -323,41 +327,17 @@ export type SkipAnswer = { status: "skipped"; next: LearningItem | null } | { st
  * the pool takes its place (`next`, none when it was the last). Only a word not yet started up the
  * ladder can be skipped; one partly learned stays where it is.
  */
-export function skipLearning(db: Db, userId: number, id: number, now: Date): SkipAnswer {
+export function skipLearning(db: Db, userId: number, id: number, now: Date, focus?: readonly number[]): SkipAnswer {
   return db.transaction((tx) => {
     const row = tx.select().from(cards).where(and(eq(cards.id, id), eq(cards.userId, userId))).get();
     if (!row) return { status: "not_found" };
     if (row.introducedAt || row.learnPassedAt || row.learnStep > 0 || row.learnMetAt) return { status: "not_new" };
     tx.update(cards).set({ learningAt: null, learnStep: 0, skippedAt: now, metSession: null }).where(eq(cards.id, id)).run();
-    const [next] = room(counts(tx, userId, now)) > 0 ? pick(tx, userId, 1, now, id) : [];
+    const [next] = room(counts(tx, userId, now, focus)) > 0 ? pick(tx, userId, 1, now, id, focus) : [];
     return { status: "skipped", next: next ? { card: withSimilar(tx, userId, [toCardDto(next)])[0]!, step: 0 } : null };
   });
 }
 
-
-/**
- * Takes words just learned into reviews: due at the start of the next day, or `SHAKY_DELAY` from now
- * for the ones missed on the way (never later than that midnight). Cards already in reviews are left
- * as they are, so learning a group again changes nothing. Returns the ids taken in.
- */
-export function introduceLearned(db: Db, userId: number, ids: number[], shaky: number[], now: Date, timeZone: string): number[] {
-  return db.transaction((tx) => {
-    const queued = ids.length
-      ? tx
-          .select({ id: cards.id })
-          .from(cards)
-          .where(and(eq(cards.userId, userId), isNull(cards.introducedAt), inArray(cards.id, ids)))
-          .all()
-          .map((row) => row.id)
-      : [];
-    const missed = new Set(shaky);
-    const nextDay = nextMidnight(now, timeZone);
-    const later = new Date(Math.min(now.getTime() + SHAKY_DELAY, nextDay.getTime()));
-    introduce(tx, queued.filter((id) => !missed.has(id)), "learned", now, nextDay);
-    introduce(tx, queued.filter((id) => missed.has(id)), "learned", now, later);
-    return queued;
-  });
-}
 
 /**
  * "Mark as learned": a new word the owner already knows skips "Learn" (the pool, the ladder or its

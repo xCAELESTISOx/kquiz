@@ -183,7 +183,7 @@ export function CardScreen({ id }: { id: number }) {
             )}
             {card.kind === "word" && (
               <Menu label="More">
-                <MenuItem href={`#/learn/${card.id}`} icon={<LearnIcon />} hint="Learn the word step by step without touching stats">
+                <MenuItem href={`#/learn/${card.id}`} icon={<LearnIcon />} hint="A short session on this word: learned step by step if new, practised if not">
                   Learn
                 </MenuItem>
               </Menu>

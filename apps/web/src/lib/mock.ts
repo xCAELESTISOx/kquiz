@@ -318,7 +318,7 @@ export class MockApi {
     return this.card(id);
   }
 
-  learned(ids: number[], missed: number[]): { introduced: number[] } {
+  private learned(ids: number[], missed: number[]): { introduced: number[] } {
     const introduced: number[] = [];
     const tomorrow = new Date(this.now());
     tomorrow.setHours(24, 0, 0, 0);
@@ -334,22 +334,27 @@ export class MockApi {
   }
 
   /** How many new words may start: the free places on the ladder (no daily cap). */
-  private room(): number {
+  private room(focus?: number[]): number {
     const learn = this.state.learn ?? {};
-    const waiting = this.state.cards.filter((c) => c.queued && !c.suspended);
+    const waiting = this.waiting(focus);
     const active = waiting.filter((c) => learn[c.id]?.at && !learn[c.id]!.passedAt).length;
     const pool = waiting.filter((c) => !learn[c.id]).length;
     return Math.max(0, Math.min(ACTIVE_WORDS - active, pool));
   }
 
-  learning(): { items: LearningItem[]; pool: number; upcoming: string[] } {
+  /** New words not paused; `focus`: only these (a session on some words). */
+  private waiting(focus?: number[]): Card[] {
+    return this.state.cards.filter((c) => c.queued && !c.suspended && (!focus || focus.includes(c.id)));
+  }
+
+  learning(focus?: number[]): { items: LearningItem[]; pool: number; upcoming: string[] } {
     const learn = (this.state.learn ??= {});
-    const waiting = this.state.cards.filter((c) => c.queued && !c.suspended).sort(this.poolOrder);
+    const waiting = this.waiting(focus).sort(this.poolOrder);
     const now = this.now().getTime();
     const checks = waiting.filter((c) => learn[c.id]?.passedAt && now - Date.parse(learn[c.id]!.passedAt!) >= CHECK_AFTER);
     const active = waiting.filter((c) => learn[c.id]?.at && !learn[c.id]!.passedAt);
     for (const card of waiting) {
-      if (this.room() <= 0) break;
+      if (this.room(focus) <= 0) break;
       if (learn[card.id]) continue;
       learn[card.id] = { at: this.now().toISOString(), step: 0, passedAt: null };
       active.push(card);
@@ -368,21 +373,21 @@ export class MockApi {
     return at(a).localeCompare(at(b)) || a.id - b.id;
   };
 
-  skipLearning(id: number): SkipAnswer {
+  skipLearning(id: number, focus?: number[]): SkipAnswer {
     const learn = (this.state.learn ??= {});
     const at = this.now().toISOString();
     if (learn[id] && (learn[id]!.step > 0 || learn[id]!.passedAt || learn[id]!.met)) throw new Error("not_new");
     delete learn[id];
     (this.state.skipped ??= {})[id] = at;
-    const next = this.room() > 0
-      ? this.state.cards.filter((c) => c.queued && !c.suspended && !learn[c.id] && c.id !== id).sort(this.poolOrder)[0]
+    const next = this.room(focus) > 0
+      ? this.waiting(focus).filter((c) => !learn[c.id] && c.id !== id).sort(this.poolOrder)[0]
       : undefined;
     if (next) learn[next.id] = { at, step: 0, passedAt: null };
     this.save();
     return { status: "skipped", next: next ? { card: next, step: 0 } : null };
   }
 
-  answerLearning(id: number, ok: boolean): LearningAnswer {
+  answerLearning(id: number, ok: boolean, focus?: number[]): LearningAnswer {
     const learn = (this.state.learn ??= {});
     const at = this.now().toISOString();
     const word = (learn[id] ??= { at, step: 0, passedAt: null });
@@ -404,9 +409,9 @@ export class MockApi {
       word.step++;
       word.passedAt = at;
       word.at = null;
-      const next = this.room() > 0
-        ? this.state.cards
-            .filter((c) => c.queued && !c.suspended && !learn[c.id])
+      const next = this.room(focus) > 0
+        ? this.waiting(focus)
+            .filter((c) => !learn[c.id])
             .sort(this.poolOrder)[0]
         : undefined;
       if (next) learn[next.id] = { at, step: 0, passedAt: null };
@@ -462,8 +467,14 @@ export class MockApi {
   }
 
   /** Extra practice: words not due, given the Korean, in random order (the server picks them better). */
-  extra(limit = 15): QueueItem[] {
+  extra(limit = 15, only?: number[]): QueueItem[] {
     const now = this.now().getTime();
+    // Words asked for by name: every mode not due now.
+    if (only)
+      return this.queue("mixed", Infinity, true)
+        .filter((i) => only.includes(i.card.id) && Date.parse(i.due) > now)
+        .slice(0, limit)
+        .map((i) => ({ ...i, extra: true as const }));
     const due = new Set(this.queue("mixed", Infinity).map((i) => i.card.id));
     return this.queue("speech", Infinity, true)
       .filter((i) => i.reps > 0 && Date.parse(i.due) > now && !due.has(i.card.id))

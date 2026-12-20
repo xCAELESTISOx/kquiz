@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { reviewLog, reviewStates } from "./db/schema.js";
 import { testApp } from "./testing.js";
@@ -41,6 +42,19 @@ describe("extra practice", () => {
     });
     expect((await extra(t2)).map((i) => i.card.korean).sort()).toEqual(["꽃", "불"]);
     void ids;
+  });
+
+  it("gives only the words asked for, however lately they were seen, but not one due", async () => {
+    const { t, ids } = await learned();
+    await t.request("/reviews", {
+      body: { reviews: [{ id: randomUUID(), cardId: ids["물"], mode: "meaning", rating: "good", reviewedAt: t.clock.now.toISOString() }] },
+    });
+    // Every way each has: meaning and speech here.
+    expect((await extra(t, `?only=${ids["물"]},${ids["불"]}`)).map((i) => `${i.card.korean} ${i.mode}`).sort()).toEqual(["물 meaning", "물 speech", "불 meaning", "불 speech"]);
+    // A mode due now is in the session's queue already.
+    t.db.update(reviewStates).set({ due: t.clock.now }).where(eq(reviewStates.mode, "speech")).run();
+    expect((await extra(t, `?only=${ids["물"]}`)).map((i) => i.mode)).toEqual(["meaning"]);
+    expect((await t.request("/reviews/extra?only=x")).status).toBe(400);
   });
 
   it("puts the words still missed first", async () => {

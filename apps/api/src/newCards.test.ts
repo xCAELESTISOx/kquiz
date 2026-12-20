@@ -215,17 +215,25 @@ describe("new words", () => {
     expect((await skip(999)).status).toBe(404);
   });
 
-  it("enter reviews after learning a group: tomorrow, or later today if missed", async () => {
+  it("learn just the words asked for, with a ladder of their own", async () => {
     const t = testApp({}, { learnNewWords: false });
     await t.signIn();
-    const [a, b] = fromClaude(t, 3);
-    const res = await t.request("/cards/learned", { body: { cardIds: [a!.id, b!.id], missed: [b!.id] } });
-    expect(res.json.introduced.sort()).toEqual([a!.id, b!.id].sort());
-    expect((await t.request("/cards/learned", { body: { cardIds: [a!.id] } })).json.introduced).toEqual([]);
-    expect((await t.request("/reviews/stats")).json.newCards).toMatchObject({ queued: 1 });
-    t.clock.now = new Date(t.clock.now.getTime() + 2 * HOUR);
-    expect((await t.request("/reviews/queue?mode=meaning")).json.items.map((i: any) => i.card.id)).toEqual([b!.id]);
-    expect((await t.request("/cards/learned", { body: { cardIds: [] } })).status).toBe(400);
+    const words = fromClaude(t, 7);
+    const ids = (from: number, to: number) => words.slice(from, to).map((w) => w.id);
+    // The day's session has the first three on the ladder.
+    expect((await t.request("/cards/learning")).json.items.map((i: any) => i.card.id)).toEqual(ids(0, 3));
+    // "Learn" on four later words: three of them, none of the others.
+    const focus = ids(3, 7);
+    const learning = (await t.request(`/cards/learning?focus=${focus.join(",")}`)).json;
+    expect(learning.items.map((i: any) => i.card.id)).toEqual(ids(3, 6));
+    expect(learning.pool).toBe(1);
+    // Up the ladder, its place goes to the next of them.
+    for (const _ of [1, 2]) await t.request(`/cards/${words[3]!.id}/learning`, { body: { ok: true, focus } });
+    const passed = (await t.request(`/cards/${words[3]!.id}/learning`, { body: { ok: true, focus } })).json;
+    expect(passed).toMatchObject({ status: "passed", next: { card: { id: words[6]!.id } } });
+    // Not now: nothing of them is left to come instead.
+    expect((await t.request(`/cards/${words[4]!.id}/learning/skip`, { body: { focus } })).json).toMatchObject({ status: "skipped", next: null });
+    expect((await t.request("/cards/learning?focus=x")).status).toBe(400);
   });
 
   it("marks a word already known as learned: into reviews tomorrow, counted as learned today", async () => {

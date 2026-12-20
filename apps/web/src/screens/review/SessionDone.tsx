@@ -11,9 +11,19 @@ export function SessionDone({
   reviewed,
   practiced,
   empty,
+  held = 0,
+  back,
   onMore,
   press,
-}: Record<Learnt, ReadonlySet<number>> & { empty: boolean; onMore: () => void; press: LongPress }) {
+}: Record<Learnt, ReadonlySet<number>> & {
+  empty: boolean;
+  /** New words that wait for the next session, as this one may meet no more. */
+  held?: number;
+  /** Where the session was opened from (a card, the cards list), when not Today. */
+  back?: { href: string; label: string };
+  onMore: () => void;
+  press: LongPress;
+}) {
   // A word checked and learned climbed its ladder in an earlier session; one that climbed now waits.
   const waiting = [...climbed].filter((id) => !learned.has(id)).length;
   const learning = [...met].filter((id) => !climbed.has(id) && !learned.has(id)).length;
@@ -58,8 +68,12 @@ export function SessionDone({
         )}
         <p className="finished-text muted">
           {empty
-            ? "Nothing more to learn or review right now. You can add new words any time."
+            ? back
+              ? "Nothing more to learn or practise in these words right now."
+              : "Nothing more to learn or review right now. You can add new words any time."
             : "You can stop here or do another round."}
+          {held > 0 &&
+            ` ${held === 1 ? "One new word waits" : `${held} new words wait`} for the next session: at most two new words in two sessions in a row.`}
         </p>
         <div className="session-done-actions">
           {!empty && (
@@ -67,8 +81,8 @@ export function SessionDone({
               Another round
             </button>
           )}
-          <a className={`button${empty ? " primary" : ""}`} href="#/">
-            Home
+          <a className={`button${empty ? " primary" : ""}`} href={back?.href ?? "#/"}>
+            {back?.label ?? "Home"}
           </a>
         </div>
       </div>

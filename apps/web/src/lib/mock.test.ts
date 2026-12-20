@@ -39,7 +39,7 @@ describe("MockApi", () => {
     // New words wait for "Learn", then come in tomorrow.
     const added = api.addCard({ korean: "새 단어", meaning: "new word" });
     expect(api.stats().newCards.queued).toBeGreaterThan(0);
-    if (added.status === "created") expect(api.learned([added.card.id], []).introduced).toEqual([added.card.id]);
+    if (added.status === "created") expect(api.markLearned(added.card.id).queued).toBe(false);
     expect(api.queue("meaning").some((item) => item.card.korean === "새 단어")).toBe(false);
     // State survives a reload.
     const reloaded = new MockApi(storage, () => now).stats();

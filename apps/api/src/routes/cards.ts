@@ -6,11 +6,11 @@ import { cardCounts, cardFamily, createCards, deleteCard, getCard, listCards, li
 import { CARD_KINDS, newCardSchema, parseBulk } from "../cards.js";
 import type { Db } from "../db/client.js";
 import { LOG_ID } from "../sessionLogs.js";
-import { answerLearning, introduceLearned, learningWords, markLearned, markMet, skipLearning } from "../newCards.js";
+import { answerLearning, learningWords, markLearned, markMet, skipLearning } from "../newCards.js";
 import { linkParts } from "../phrases.js";
 import { linkSimilar, similarNoteSchema, unlinkSimilar } from "../similar.js";
 import { isExtraVoice } from "../voices.js";
-import { invalid, jsonBody } from "../http.js";
+import { idList, invalid, jsonBody } from "../http.js";
 
 export const MAX_BATCH = 50;
 
@@ -30,10 +30,8 @@ const listQuery = z.object({
   kind: z.enum(CARD_KINDS).optional(),
 });
 
-const learnedBody = z.object({
-  cardIds: z.array(z.number().int().positive()).min(1).max(200),
-  missed: z.array(z.number().int().positive()).max(200).default([]),
-});
+/** A session on some words only ("Learn" on a card or a group): the ladder's next word comes from them. */
+const focusIds = z.array(z.number().int().positive()).min(1).max(200).optional();
 
 // Pausing is the owner's call, so `suspended` is only in the app's patch, not in Claude's.
 const appPatchSchema = newCardSchema
@@ -57,9 +55,12 @@ export function cardRoutes(db: Db, now: () => Date, timeZone: string) {
 
   // The new words for a session: due for their check, then being learned, filled up from the pool.
   // `session`: the asking session's log id, so the one before it is the last other one.
+  // `focus`: a session on these words only ("Learn" on a card or a group).
   app.get("/learning", (c) => {
     const session = c.req.query("session")?.toUpperCase();
-    return c.json(learningWords(db, c.get("user").id, now(), session && LOG_ID.test(session) ? session : undefined));
+    const focus = idList.safeParse(c.req.query("focus") ?? "");
+    if (!focus.success) return invalid(c, focus.error);
+    return c.json(learningWords(db, c.get("user").id, now(), session && LOG_ID.test(session) ? session : undefined, focus.data.length ? focus.data : undefined));
   });
 
   // For the filter chips of the cards screen.
@@ -174,18 +175,20 @@ export function cardRoutes(db: Db, now: () => Date, timeZone: string) {
   // One answer for a word being learned: up the ladder, one step down, or into reviews (newCards.ts).
   app.post("/:id/learning", async (c) => {
     const id = idParam.safeParse(c.req.param("id"));
-    const body = z.object({ ok: z.boolean() }).safeParse(await jsonBody(c));
+    const body = z.object({ ok: z.boolean(), focus: focusIds }).safeParse(await jsonBody(c));
     if (!body.success) return invalid(c, body.error);
-    const result = id.success ? answerLearning(db, c.get("user").id, id.data, body.data.ok, now(), timeZone) : { status: "not_found" as const };
+    const result = id.success ? answerLearning(db, c.get("user").id, id.data, body.data.ok, now(), timeZone, body.data.focus) : { status: "not_found" as const };
     if (result.status === "not_found") return c.json({ error: "not_found" }, 404);
     if (result.status === "not_queued") return c.json({ error: "not_queued" }, 409);
     return c.json(result);
   });
 
   // "Not now" on a new word as it is met: back to the end of the pool, the next word in its place.
-  app.post("/:id/learning/skip", (c) => {
+  app.post("/:id/learning/skip", async (c) => {
     const id = idParam.safeParse(c.req.param("id"));
-    const result = id.success ? skipLearning(db, c.get("user").id, id.data, now()) : { status: "not_found" as const };
+    const body = z.object({ focus: focusIds }).safeParse(await jsonBody(c, {}));
+    if (!body.success) return invalid(c, body.error);
+    const result = id.success ? skipLearning(db, c.get("user").id, id.data, now(), body.data.focus) : { status: "not_found" as const };
     if (result.status === "not_found") return c.json({ error: "not_found" }, 404);
     if (result.status === "not_new") return c.json({ error: "not_new" }, 409);
     return c.json(result);
@@ -198,15 +201,6 @@ export function cardRoutes(db: Db, now: () => Date, timeZone: string) {
     if (!body.success) return invalid(c, body.error);
     if (!id.success || !markMet(db, c.get("user").id, id.data, body.data.session)) return c.json({ error: "not_found" }, 404);
     return c.json({ ok: true });
-  });
-
-  // Words just learned in "Learn" for a group enter reviews: tomorrow, or later today the ones missed on the way.
-  // Cards already in reviews are left alone.
-  app.post("/learned", async (c) => {
-    const body = learnedBody.safeParse(await jsonBody(c));
-    if (!body.success) return invalid(c, body.error);
-    const ids = introduceLearned(db, c.get("user").id, body.data.cardIds, body.data.missed, now(), timeZone);
-    return c.json({ introduced: ids });
   });
 
   // "Mark as learned": a new word already known skips "Learn" and enters reviews as learned.

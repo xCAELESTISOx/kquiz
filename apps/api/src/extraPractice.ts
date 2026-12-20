@@ -1,4 +1,4 @@
-import { and, eq, gt, lte, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, lte, sql } from "drizzle-orm";
 import type { Db } from "./db/client.js";
 import { cards, reviewStates } from "./db/schema.js";
 import { startOfDay } from "./time.js";
@@ -21,6 +21,9 @@ import { wordScores } from "./wordScore.js";
  * over the last EXTRA_RECENT_DAYS, the rest any learned word, the longest unseen first. A word due in
  * any mode is in the session's queue already, and one reviewed or learned today was just practised,
  * so neither comes. Each word comes once, in one mode, the one it goes worse in.
+ *
+ * `only`: these words alone ("Learn" on a card or a group in the app), learned today or not, each
+ * in every mode it has.
  */
 export const EXTRA_LIMIT = 30;
 export const EXTRA_RECENT_DAYS = 14;
@@ -59,7 +62,7 @@ function pickWeighted<T>(items: T[], weight: (item: T) => number, random: () => 
 export function extraPractice(
   db: Db,
   userId: number,
-  { limit = 15, exclude = [] }: { limit?: number; exclude?: number[] },
+  { limit = 15, exclude = [], only }: { limit?: number; exclude?: number[]; only?: number[] },
   now: Date,
   timeZone: string,
   random = Math.random,
@@ -77,7 +80,8 @@ export function extraPractice(
       ),
     )
     .all();
-  const skip = new Set([...exclude, ...busy.map((r) => r.id)]);
+  // Words asked for by name: only a mode due now is left out (it is in the session's queue), by the row's own due below.
+  const skip = new Set([...exclude, ...(only ? [] : busy.map((r) => r.id))]);
   const rows = db
     .select({ card: cards, state: reviewStates })
     .from(reviewStates)
@@ -87,12 +91,21 @@ export function extraPractice(
         eq(cards.userId, userId),
         reviewable,
         gt(reviewStates.due, now),
-        lte(cards.introducedAt, today),
-        sql`(${reviewStates.mode} in ('speech', 'listening') or (${reviewStates.mode} = 'meaning' and ${cards.kind} = 'phrase'))`,
+        only ? inArray(cards.id, only) : lte(cards.introducedAt, today),
+        only ? undefined : sql`(${reviewStates.mode} in ('speech', 'listening') or (${reviewStates.mode} = 'meaning' and ${cards.kind} = 'phrase'))`,
       ),
     )
     .all()
     .filter((r) => !skip.has(r.card.id));
+  // Words asked for by name are practised every way they have, each once (a task comes once a session).
+  if (only) {
+    const items = shuffle(rows, random)
+      .slice(0, Math.min(Math.max(limit, 1), EXTRA_LIMIT))
+      .map((row) => ({ ...toQueueItem(row), extra: true as const }));
+    withVoices(db, items);
+    withSimilar(db, userId, items.map((i) => i.card));
+    return items;
+  }
   const byCard = new Map<number, typeof rows>();
   for (const row of rows) byCard.set(row.card.id, [...(byCard.get(row.card.id) ?? []), row]);
   if (!byCard.size) return [];

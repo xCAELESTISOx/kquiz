@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
-import { buildTiles } from "../../lib/learn";
+import { buildTiles } from "../../lib/build";
 import { logAnswer } from "../../lib/sessionLog";
 import { canSpeak, speak } from "../../lib/speech";
 import type { Card, ChoiceOption } from "../../lib/types";

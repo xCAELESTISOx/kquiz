@@ -410,26 +410,29 @@ export const api = {
   },
 
   /** The new words for a session: due for their check, then being learned (filled up from the pool). */
-  /** `session`: the asking session's log id; `newLeft` is how many words it may meet as new, after the session before it. */
-  learning: (session?: string) =>
-    request<{ items: LearningItem[]; pool: number; upcoming?: string[]; newLeft?: number }>(
-      "GET",
-      `/cards/learning${session ? `?session=${session}` : ""}`,
-      { fallback: (m) => m.learning() },
-    ),
+  /**
+   * `session`: the asking session's log id; `newLeft` is how many words it may meet as new, after the
+   * session before it. `focus`: a session on these words only ("Learn" on a card or a group).
+   */
+  learning: (session?: string, focus?: number[]) => {
+    const query = new URLSearchParams({ ...(session && { session }), ...(focus && { focus: focus.join(",") }) });
+    return request<{ items: LearningItem[]; pool: number; upcoming?: string[]; newLeft?: number }>("GET", `/cards/learning${query.size ? `?${query}` : ""}`, {
+      fallback: (m) => m.learning(focus),
+    });
+  },
 
   /** One answer for a word being learned: up its ladder, a step down, or into reviews. */
-  answerLearning: (id: number, ok: boolean) =>
+  answerLearning: (id: number, ok: boolean, focus?: number[]) =>
     // Sent again if cut off on the way out of the app: at worst the word moves one step twice.
-    request<LearningAnswer>("POST", `/cards/${id}/learning`, { body: { ok }, resend: true, fallback: (m) => m.answerLearning(id, ok) }),
+    request<LearningAnswer>("POST", `/cards/${id}/learning`, {
+      body: { ok, ...(focus && { focus }) },
+      resend: true,
+      fallback: (m) => m.answerLearning(id, ok, focus),
+    }),
 
   /** "Not now" on a new word as it is met: it goes to the back of the pool, and the next one comes instead. */
-  skipLearning: (id: number) =>
-    request<SkipAnswer>("POST", `/cards/${id}/learning/skip`, { body: {}, fallback: (m) => m.skipLearning(id) }),
-
-  /** Words just learned in a group (tomorrow, or later today the `missed` ones); returns those taken in. */
-  learned: (cardIds: number[], missed: number[]) =>
-    request<{ introduced: number[] }>("POST", "/cards/learned", { body: { cardIds, missed }, fallback: (m) => m.learned(cardIds, missed) }),
+  skipLearning: (id: number, focus?: number[]) =>
+    request<SkipAnswer>("POST", `/cards/${id}/learning/skip`, { body: focus ? { focus } : {}, fallback: (m) => m.skipLearning(id, focus) }),
 
   /** "Mark as learned": a new word already known skips "Learn" and is reviewed from tomorrow. */
   async introduceCard(id: number) {
@@ -460,10 +463,11 @@ export const api = {
   /**
    * Learned words, not due, to go on with when a "Learn" session runs short (apps/api extraPractice.ts):
    * the ones missed most, learned lately, or long unseen, each once in the mode it goes worse in.
+   * `only`: these words alone, however lately seen (a session on some words).
    */
-  extra: (limit = 15) =>
-    request<{ items: QueueItem[] }>("GET", `/reviews/extra?limit=${limit}`, {
-      fallback: (m) => ({ items: m.extra(limit) }),
+  extra: (limit = 15, only?: number[]) =>
+    request<{ items: QueueItem[] }>("GET", `/reviews/extra?limit=${limit}${only ? `&only=${only.join(",")}` : ""}`, {
+      fallback: (m) => ({ items: m.extra(limit, only) }),
     }),
 
   /** How well each word is known, by card id: these cards, or all of them. */

@@ -1,6 +1,6 @@
 // Small helpers the REST routes share, so every route answers a bad request the same way.
 import type { Context } from "hono";
-import type { z } from "zod";
+import { z } from "zod";
 
 /** 400 for a request that doesn't fit its schema, with zod's issues when there are any. */
 export function invalid(c: Context, error?: z.ZodError) {
@@ -11,3 +11,9 @@ export function invalid(c: Context, error?: z.ZodError) {
 export function jsonBody(c: Context, fallback: unknown = null): Promise<unknown> {
   return c.req.json().catch(() => fallback);
 }
+
+/** Card ids in a query, "3,14,15": up to 200, empty for none. */
+export const idList = z
+  .string()
+  .regex(/^(\d+(,\d+){0,199})?$/)
+  .transform((s) => (s ? s.split(",").map(Number) : []));
