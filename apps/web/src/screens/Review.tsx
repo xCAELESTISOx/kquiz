@@ -3,6 +3,7 @@ import { api, holdReview, isConnectionError, markExtra, releaseHeldReview, takeB
 import { clozeFor } from "../lib/cloze";
 import { useLeechIds } from "../lib/leeches";
 import { everyKind, mixWays, serverModes } from "../lib/mix";
+import { builds, taskKind, taskWay } from "../lib/taskWay";
 import { learnKind, vary, type TaskKind } from "../lib/variety";
 import { afterFix, afterIntro, buildable, firstTasks, NEW_PER_SESSION, insertAfter, taskKey, unseen, insertNext, interleave, introTask, LEARN_GAP, learnTask, SESSION_MAX, SESSION_TASKS, onward, toFront, topUp, unfinished, usableSpare, withMistake, withoutListening, withoutMistake } from "../lib/session";
 import { prefetchPictures } from "../lib/pictureCache";
@@ -234,20 +235,7 @@ export function ReviewScreen({
   }, [mode, kinds, round]);
 
   /** How a task in the queue is shown, so a step put back doesn't land next to one of its kind. */
-  const kindOf = useCallback(
-    (i: QueueItem): TaskKind | undefined =>
-      learnKind(i) ??
-      (quiet.has(i)
-        ? "choice"
-        : typed.get(i) === "meaning"
-          ? "write"
-          : typed.get(i) === "sound"
-            ? "dictation"
-            : i.mode === "speech"
-              ? "aloud"
-              : i.mode),
-    [quiet, typed],
-  );
+  const kindOf = useCallback((i: QueueItem): TaskKind => taskKind(i, { quiet, typed }), [quiet, typed]);
 
   /**
    * Can't speak now (said so on a new word, or a review switched to options): the reviews still to be
@@ -330,6 +318,17 @@ export function ReviewScreen({
     if (n >= goal + SESSION_MAX - SESSION_TASKS) setOver(true);
   }, [session, answered, goal]);
 
+  /**
+   * On to the next card (`shown`, the one the queue now starts with): a fresh screen, timed from now,
+   * and a task by ear plays inside the tap, where iOS still lets audio play.
+   */
+  const advance = useCallback((shown: QueueItem | undefined) => {
+    setRevealed(false);
+    setStep((n) => n + 1);
+    shownAt.current = performance.now();
+    if (shown?.mode === "listening") speak(heard(shown));
+  }, []);
+
   /** A mistake gone over: right, it is done; wrong, it comes again after the others. */
   const fixed = useCallback(
     (ok: boolean) => {
@@ -337,13 +336,9 @@ export function ReviewScreen({
       const next = afterFix(fixes, ok);
       setFixes(next);
       setExit(undefined);
-      setRevealed(false);
-      setStep((n) => n + 1);
-      shownAt.current = performance.now();
-      // Inside the tap, where iOS still lets audio play.
-      if (next[0]?.mode === "listening") speak(heard(next[0]));
+      advance(next[0]);
     },
-    [fixes],
+    [fixes, advance],
   );
 
   /** "Fix mistakes": the mistakes of this stretch, in the order they were made. */
@@ -352,14 +347,32 @@ export function ReviewScreen({
     setLast(undefined);
     void releaseHeldReview();
     setFixes(mistakes);
-    setStep((n) => n + 1);
-    shownAt.current = performance.now();
-    if (mistakes[0]?.mode === "listening") speak(heard(mistakes[0]));
-  }, [mistakes]);
+    advance(mistakes[0]);
+  }, [mistakes, advance]);
 
   const reveal = useCallback(() => {
     if (card && !revealed) setRevealed(true);
   }, [card, revealed]);
+
+  /**
+   * A review graded, by hand or by its own card: a forgotten one comes back at the end of this run
+   * (heard in a new voice then), like Anki's relearning step; in a session that is the mistakes gone
+   * over after the stretch.
+   */
+  const graded = useCallback(
+    (done: QueueItem, rating: RatingName) => {
+      if (!queue) return;
+      if (rating === "again") forgetVoice(done);
+      if (rating === "again" && session) setMistakes((m) => withMistake(m, done));
+      const { queue: next, shown } = ahead(rating === "again" && !session ? [...queue.slice(1), queue[0]!] : queue.slice(1));
+      setQueue(next);
+      if (rating !== "again") setDone((n) => n + 1);
+      note(done.extra ? "practiced" : "reviewed", done.card.id);
+      advance(shown);
+      count(done);
+    },
+    [queue, session, ahead, note, advance, count],
+  );
 
   const rate = useCallback(
     (rating: RatingName, swiped = false) => {
@@ -383,25 +396,12 @@ export function ReviewScreen({
         elapsedMs: Math.round(performance.now() - shownAt.current),
       }).catch((e: Error) => setError(e.message));
       setLast({ reviewId, queue, done, mistakes });
-      // A forgotten card comes back at the end of this session, like Anki's relearning step, and
-      // is heard in a new voice then. In "Learn" that is the mistakes gone over after the stretch.
-      if (rating === "again") forgetVoice(item);
-      if (rating === "again" && session) setMistakes((m) => withMistake(m, item));
-      const { queue: next, shown } = ahead(rating === "again" && !session ? [...queue.slice(1), queue[0]!] : queue.slice(1));
-      setQueue(next);
-      // Inside the tap, where iOS still lets audio play.
-      if (shown?.mode === "listening") speak(heard(shown));
-      if (rating !== "again") setDone((n) => n + 1);
-      note(item.extra ? "practiced" : "reviewed", card.id);
-      setRevealed(false);
-      setStep((n) => n + 1);
-      shownAt.current = performance.now();
-      count(item);
+      graded(item, rating);
     },
-    [item, card, revealed, step, queue, done, speaking, count, note, fixing, fixed, mistakes, session, ahead],
+    [item, card, revealed, step, queue, done, speaking, fixing, fixed, mistakes, graded],
   );
 
-  /** A card said aloud has sent its own rating; the session moves on. */
+  /** A card said, picked, typed or built has sent its own rating; the session moves on. */
   const spoken = useCallback(
     (rating: RatingName) => {
       if (!queue) return;
@@ -412,19 +412,9 @@ export function ReviewScreen({
       setLast(undefined);
       void releaseHeldReview();
       setExit(undefined);
-      if (rating === "again") forgetVoice(queue[0]!);
-      if (rating === "again" && session) setMistakes((m) => withMistake(m, queue[0]!));
-      const { queue: next, shown } = ahead(rating === "again" && !session ? [...queue.slice(1), queue[0]!] : queue.slice(1));
-      setQueue(next);
-      if (shown?.mode === "listening") speak(heard(shown));
-      if (rating !== "again") setDone((n) => n + 1);
-      note(queue[0]!.extra ? "practiced" : "reviewed", queue[0]!.card.id);
-      setRevealed(false);
-      setStep((n) => n + 1);
-      shownAt.current = performance.now();
-      count(queue[0]!);
+      graded(queue[0]!, rating);
     },
-    [queue, count, note, fixing, fixed, session, ahead],
+    [queue, fixing, fixed, graded],
   );
 
   /** Look-alikes and blocks for a new word that joins the session midway. */
@@ -471,10 +461,7 @@ export function ReviewScreen({
         started.has(word.id) ? started : new Set(started).add(word.id),
       );
       setQueue(next);
-      // Inside the tap, where iOS still lets audio play.
-      if (shown?.mode === "listening") speak(heard(shown));
-      setStep((n) => n + 1);
-      shownAt.current = performance.now();
+      advance(shown);
       // Meeting a word is a screen of the session too, so the count moves from the first tap.
       count(item);
       // Picking and saying are practice on the spot; the ladder on the server starts with building.
@@ -513,7 +500,7 @@ export function ReviewScreen({
         )
         .finally(() => setAnswering((n) => n - 1));
     },
-    [queue, item, prepare, count, options, note, silent, fixing, fixed, ahead, started, hush, kindOf, hearing],
+    [queue, item, prepare, count, options, note, silent, fixing, fixed, ahead, started, hush, kindOf, hearing, advance],
   );
 
   /**
@@ -537,8 +524,7 @@ export function ReviewScreen({
             const rest = (q ?? []).filter((i) => i.card.id !== word.id);
             return res.next ? [introTask(res.next.card), ...rest] : rest;
           });
-          setStep((n) => n + 1);
-          shownAt.current = performance.now();
+          advance(undefined);
         },
         (e: Error) => {
           logServer(logged, `not sent: ${e.message}`);
@@ -546,7 +532,7 @@ export function ReviewScreen({
         },
       )
       .finally(() => setSkipping(false));
-  }, [item, skipping, fixing, prepare]);
+  }, [item, skipping, fixing, prepare, advance]);
 
   /**
    * "Can't listen now" on a task by ear: it isn't answered, and nothing more is asked by ear this
@@ -564,10 +550,9 @@ export function ReviewScreen({
     setLast(undefined);
     void releaseHeldReview();
     setExit(undefined);
-    setRevealed(false);
-    setStep((n) => n + 1);
-    shownAt.current = performance.now();
-  }, [item, queue, fixing]);
+    // Nothing by ear is left to play.
+    advance(undefined);
+  }, [item, queue, fixing, advance]);
   const onCantListen = mayGoDeaf ? cantListen : undefined;
 
   /** "Another round": as many answers again; the same queue goes on, or a fresh one if it ran out. */
@@ -595,31 +580,15 @@ export function ReviewScreen({
     setDone(last.done);
     setMistakes(last.mistakes);
     setExit(undefined);
+    advance(undefined);
+    // Its answer open, to be graded again.
     setRevealed(true);
-    setStep((n) => n + 1);
-    shownAt.current = performance.now();
-  }, [last, pause, fixing]);
+  }, [last, pause, fixing, advance]);
 
   // The log: each task as it comes on screen, and the screens between them.
   useEffect(() => {
     if (!item) return;
-    const way = item.learn
-      ? item.learn.kind
-      : building
-        ? "build"
-        : typing
-          ? typing === "sound"
-            ? "dictation"
-            : "write"
-          : item.mode === "speech"
-            ? quiet.has(item)
-              ? "choice"
-              : "say"
-            : listening
-              ? "listen"
-              : cloze
-                ? "cloze"
-                : "recall";
+    const way = taskWay(item, { quiet, typed });
     logShown(step, item, way, fixing ? "fix" : item.extra ? "extra" : "main", cloze ? `${cloze.before}[${cloze.word}]${cloze.after}` : undefined);
   }, [step, item]);
   useEffect(() => {
@@ -788,11 +757,6 @@ export function ReviewScreen({
       )}
     </main>
   );
-}
-
-/** A phrase is built from blocks: from its translation, or from what is heard when typed by ear would be asked. */
-function builds(item: QueueItem, byEar: boolean): boolean {
-  return item.card.kind === "phrase" && (item.mode === "meaning" || (item.mode === "listening" && byEar));
 }
 
 function toggled<T>(set: ReadonlySet<T>, value: T): ReadonlySet<T> {
