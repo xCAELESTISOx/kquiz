@@ -7,7 +7,7 @@ import { and, eq, inArray, isNotNull } from "drizzle-orm";
 import { koreanKey, type PhrasePart } from "./cards.js";
 import type { Db } from "./db/client.js";
 import { cards } from "./db/schema.js";
-import { shuffle } from "./reviewStore.js";
+import { shuffled as shuffle } from "@kquiz/korean";
 
 const PUNCTUATION = /[.,!?~…'"·]/g;
 

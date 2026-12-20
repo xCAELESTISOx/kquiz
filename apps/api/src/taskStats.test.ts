@@ -48,9 +48,10 @@ describe("skills and trouble words in GET /stats", () => {
       task(6, flower, "recall", "right"),
       task(7, flower, "cloze", "right"),
     ];
-    // Saved twice as the session grows: the second save replaces the first.
-    await t.request("/session-logs/ABC234", { method: "PUT", body: log(tasks.slice(0, 2)) });
-    await t.request("/session-logs/ABC234", { method: "PUT", body: log(tasks) });
+    // Saved as the session grows: the second save sends only from the task that changed (task 2 was
+    // still open the first time), and its answers replace the first save's from there.
+    await t.request("/session-logs/ABC234", { method: "PUT", body: log([tasks[0]!, { ...tasks[1]!, result: undefined, answers: [] }]) });
+    await t.request("/session-logs/ABC234", { method: "PUT", body: { ...log(tasks.slice(1)), from: 1, eventsFrom: 0 } });
 
     const stats = (await t.request("/stats")).json;
     expect(stats.skills).toEqual([

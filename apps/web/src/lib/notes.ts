@@ -49,7 +49,6 @@ const ALIASES: Record<string, NoteKind> = { "<>": "opposite", "<->": "opposite",
 
 const ORDER: NoteKind[] = ["similar", "opposite", "near", "phrase", "literal", "warn"];
 
-const HANGUL = /\p{Script=Hangul}/u;
 // A Korean head: Hangul words (with the odd ~ or … of a pattern like ~에 있다), then a separator.
 const HEAD = /^((?:[~…]?\p{Script=Hangul}[\p{Script=Hangul}~…?!]*)(?:\s+[~…]?\p{Script=Hangul}[\p{Script=Hangul}~…?!]*)*)\s*(?:[—–:.,]\s*|-\s+|$)/u;
 
@@ -161,4 +160,4 @@ export function koreanRuns(text: string): { text: string; ko: boolean }[] {
   return runs;
 }
 
-export const hasHangul = (text: string) => HANGUL.test(text);
+export { hasHangul } from "@kquiz/korean";

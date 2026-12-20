@@ -1,7 +1,7 @@
+import { isKoreanOnly } from "@kquiz/korean";
 import { z } from "zod";
 
-// Hangul syllables and jamo, whitespace and common punctuation.
-const KOREAN_ONLY = /^[\p{Script=Hangul}\s.,!?~…'"·-]+$/u;
+export { isKoreanOnly, koreanKey, normalizeKorean } from "@kquiz/korean";
 
 export const MAX_SPEAKABLE_SYLLABLES = 12;
 
@@ -81,19 +81,6 @@ export type CardPatch = z.infer<typeof cardPatchSchema>;
 export type NewCard = z.infer<typeof newCardSchema>;
 
 /** Collapses whitespace so "감사  합니다 " and "감사 합니다" count as one card. */
-export function normalizeKorean(text: string): string {
-  return text.normalize("NFC").trim().replace(/\s+/g, " ");
-}
-
-/** Key for duplicate detection: spacing and punctuation don't make a different word. */
-export function koreanKey(text: string): string {
-  return normalizeKorean(text).replace(/[\s.,!?~…'"·-]/g, "");
-}
-
-export function isKoreanOnly(text: string): boolean {
-  return KOREAN_ONLY.test(text);
-}
-
 export function countSyllables(text: string): number {
   return (text.match(/[가-힣]/g) ?? []).length;
 }

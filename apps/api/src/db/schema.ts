@@ -79,6 +79,9 @@ export const cards = sqliteTable(
     // Set when the owner skips the word as it is met: from then on it waits at the back of the pool,
     // after every word added before that (newCards.ts poolOrder).
     skippedAt: timestamp("skipped_at"),
+    // The "Learn" session (its log id) that showed the word as new; cleared by "Not now". The rule of
+    // at most NEW_PER_SESSION new words in two sessions in a row counts these (newCards.ts).
+    metSession: text("met_session"),
     // The word's picture (pictures.ts): its own, the library's for this word, or switched off.
     // Null: none yet; looked up in the library again whenever the library or the word changes.
     picture: text("picture", { mode: "json" }).$type<CardPictureRef>(),
@@ -348,6 +351,9 @@ export const sessionLogs = sqliteTable(
     startedAt: timestamp("started_at").notNull(),
     updatedAt: timestamp("updated_at").notNull(),
     data: text("data", { mode: "json" }).$type<Record<string, unknown>>().notNull(),
+    // Kept beside the log so the new-word rule finds the last "Learn" session without reading logs.
+    screen: text("screen").notNull().default(""),
+    tasks: integer("tasks").notNull().default(0),
   },
   (t) => [index("session_logs_user").on(t.userId, t.startedAt)],
 );

@@ -16,6 +16,8 @@ from unittest.mock import patch
 from .phones import CODA_PHONES, TargetPhone, decompose, is_syllable, syllable_phones
 
 MAX_SYLLABLES = 40
+# Hangul syllables (no bare letters: there is nothing to say) plus the spacing and punctuation
+# @kquiz/korean (packages/korean/src/text.ts) ignores.
 _ALLOWED = re.compile(r"^[가-힣\s.,!?~…·'\"\-]+$")
 
 

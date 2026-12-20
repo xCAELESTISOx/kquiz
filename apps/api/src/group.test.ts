@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { createCards } from "./cardStore.js";
 import { saveCardAudio } from "./cardAudio.js";
-import { shuffle, spreadCards, type QueueItem } from "./reviewStore.js";
+import { spreadCards, type QueueItem } from "./reviewStore.js";
 import { testApp } from "./testing.js";
 import { OWNER_ID } from "./users.js";
 
@@ -111,8 +111,3 @@ describe("mixed sessions", () => {
   });
 });
 
-describe("shuffle", () => {
-  it("keeps every item", () => {
-    expect(shuffle([1, 2, 3, 4], () => 0).sort()).toEqual([1, 2, 3, 4]);
-  });
-});

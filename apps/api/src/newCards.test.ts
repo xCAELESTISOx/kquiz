@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { createCards } from "./cardStore.js";
-import { shuffle } from "./reviewStore.js";
 import { testApp } from "./testing.js";
 import { OWNER_ID } from "./users.js";
 
@@ -126,36 +125,51 @@ describe("new words", () => {
     const t = testApp({}, { learnNewWords: false });
     await t.signIn();
     const words = fromClaude(t, 8);
-    const intro = (id: number, extra: Record<string, unknown> = {}) => ({ card: { id }, learn: "intro", result: "right", answers: [], ...extra });
+    // A session is known by its log; what it met, by the app saying so as each new word is shown.
+    const task = (id: number) => ({ n: 1, card: { id }, task: "build", result: "right", answers: [] });
     const save = (id: string, minutes: number, tasks: unknown[], screen = "learn") =>
       t.request(`/session-logs/${id}`, {
         method: "PUT",
         body: { startedAt: new Date(t.clock.now.getTime() + minutes * 60_000).toISOString(), screen, tasks, events: [] },
       });
+    const meet = (card: number, session: string) => t.request(`/cards/${card}/learning/met`, { body: { session } });
     const left = async (session?: string) => (await t.request(`/cards/learning${session ? `?session=${session}` : ""}`)).json.newLeft;
     const fresh = async () => (await t.request("/reviews/stats")).json.newCards.fresh;
 
     // No session before: two (Today says so before the words are taken onto the ladder).
     expect(await fresh()).toBe(2);
     expect(await left()).toBe(2);
-    // The last session met one: one is left for the next, and the asking session itself doesn't count.
-    await save("AAAAA2", 1, [intro(words[0]!.id), intro(words[0]!.id)]);
+    // The last session met one (told twice, still one): one is left for the next, and the asking session itself doesn't count.
+    await save("AAAAA2", 1, [task(words[0]!.id)]);
+    expect((await meet(words[0]!.id, "AAAAA2")).status).toBe(200);
+    await meet(words[0]!.id, "AAAAA2");
     expect(await left("BBBBB2")).toBe(1);
-    await save("BBBBB2", 2, [intro(words[1]!.id)]);
+    expect(await fresh()).toBe(1);
+    await save("BBBBB2", 2, [task(words[1]!.id)]);
+    await meet(words[1]!.id, "BBBBB2");
     expect(await left("BBBBB2")).toBe(1);
     // The next session sees only BBBBB2: one met, one left.
     expect(await left("CCCCC2")).toBe(1);
     // A word put off with "Not now" isn't met; a session left before its first task, or a review, is no session.
-    await save("CCCCC2", 3, [intro(words[2]!.id, { result: "skipped", answers: [{ note: "not now" }] })]);
+    await save("CCCCC2", 3, [task(words[2]!.id)]);
+    await meet(words[2]!.id, "CCCCC2");
+    t.clock.now = new Date(t.clock.now.getTime() + 60_000);
+    expect((await t.request(`/cards/${words[2]!.id}/learning/skip`, { body: {} })).status).toBe(200);
     expect(await left("DDDDD2")).toBe(2);
     await save("DDDDD2", 4, []);
-    await save("EEEEE2", 5, [{ card: { id: 99 }, result: "right", answers: [] }], "meaning");
+    await save("EEEEE2", 5, [{ n: 1, card: { id: 99 }, result: "right", answers: [] }], "meaning");
     expect(await left("FFFFF2")).toBe(2);
-    // Words first answered on their ladder since the last session began count even if its log missed them.
-    await save("FFFFF2", 6, [intro(words[3]!.id)]);
+    // Words first answered on their ladder since the last session began count even if the word
+    // shown as new was never told (the request lost with the end of the session).
+    await save("FFFFF2", 6, [task(words[3]!.id)]);
+    await meet(words[3]!.id, "FFFFF2");
     t.clock.now = new Date(t.clock.now.getTime() + 7 * 60_000);
     await t.request(`/cards/${words[4]!.id}/learning`, { body: { ok: true } });
     expect(await left("GGGGG2")).toBe(0);
+    expect(await fresh()).toBe(0);
+    // Only the user's own new words can be told as met, and only with a session id.
+    expect((await meet(999, "GGGGG2")).status).toBe(404);
+    expect((await meet(words[5]!.id, "nope")).status).toBe(400);
   });
 
   it("tell Today how many new words the next session meets, after the last one", async () => {
@@ -164,8 +178,9 @@ describe("new words", () => {
     const words = fromClaude(t, 5);
     await t.request("/session-logs/AAAAA2", {
       method: "PUT",
-      body: { startedAt: t.clock.now.toISOString(), screen: "learn", tasks: [{ card: { id: words[0]!.id }, learn: "intro", result: "right", answers: [] }], events: [] },
+      body: { startedAt: t.clock.now.toISOString(), screen: "learn", tasks: [{ n: 1, card: { id: words[0]!.id }, learn: "intro", result: "right", answers: [] }], events: [] },
     });
+    await t.request(`/cards/${words[0]!.id}/learning/met`, { body: { session: "AAAAA2" } });
     expect((await t.request("/reviews/stats")).json.newCards.fresh).toBe(1);
   });
 
@@ -241,17 +256,6 @@ describe("new words", () => {
     expect((await t.request("/settings")).json).toEqual({ newPerDay: 15 });
     expect((await t.request("/settings", { method: "PATCH", body: { newPerDay: -1 } })).status).toBe(400);
     expect((await t.request("/settings", { method: "PATCH", body: { newPerDay: 20 } })).json).toEqual({ newPerDay: 20 });
-  });
-});
-
-describe("shuffle", () => {
-  it("mixes the order and keeps every item", () => {
-    const values = [0, 0, 0];
-    expect(shuffle([1, 2, 3, 4], () => values.shift()!)).toEqual([2, 3, 4, 1]);
-    const many = Array.from({ length: 50 }, (_, i) => i);
-    const mixed = shuffle(many);
-    expect([...mixed].sort((a, b) => a - b)).toEqual(many);
-    expect(mixed).not.toEqual(many);
   });
 });
 

@@ -1,7 +1,7 @@
 // Grammar mode, in the app: what a session asks and how each task is built. Forms come from the
 // conjugation rules (@kquiz/korean), so any sentence can be asked in any task, and wrong options
 // are mistakes a learner really makes (듣어야, 들아야), not stored strings.
-import { build, check, conjClass, mistakes, rule, type Final, type Pos } from "@kquiz/korean";
+import { build, check, conjClass, mistakes, rule, shuffled, type Final, type Pos } from "@kquiz/korean";
 
 export interface GrammarSlot {
   lemma: string;
@@ -91,14 +91,7 @@ export function classOf(slot: GrammarSlot | null): string | undefined {
 
 type Random = () => number;
 
-function shuffle<T>(items: T[], random: Random): T[] {
-  const out = [...items];
-  for (let i = out.length - 1; i > 0; i--) {
-    const j = Math.floor(random() * (i + 1));
-    [out[i], out[j]] = [out[j]!, out[i]!];
-  }
-  return out;
-}
+const shuffle = shuffled;
 
 /** Points to take from the pool onto the ladder before the session starts. */
 export function pointsToStart(points: GrammarPoint[]): GrammarPoint[] {
