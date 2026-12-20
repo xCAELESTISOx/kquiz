@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { recordAttempt } from "./attemptStore.js";
 import type { ScoreResult } from "./scorer.js";
-import { ACTIVITY_DAYS, FORECAST_DAYS, HISTORY_DAYS, streaks } from "./statsStore.js";
+import { streaks } from "./activity.js";
+import { ACTIVITY_DAYS, FORECAST_DAYS, HISTORY_DAYS } from "./statsStore.js";
 import { testApp } from "./testing.js";
 import { OWNER_ID } from "./users.js";
 
@@ -67,6 +68,11 @@ describe("GET /stats", () => {
     const withOffset = (await t.request("/stats?tz=0")).json;
     expect(withOffset.today).toBe("2026-10-19");
     expect(withOffset.streak).toEqual(seoul.streak);
+    // Today shows the same streak and the last two weeks of the same activity, without /stats.
+    const today = (await t.request("/reviews/stats")).json;
+    expect(today.streak).toEqual(seoul.streak);
+    expect(today.activity).toEqual(seoul.activity.slice(-14));
+    expect(today.leechCount).toBe(0);
 
     expect(seoul.activity).toHaveLength(ACTIVITY_DAYS);
     expect(seoul.activity.at(-1)).toEqual({ day: "2026-10-19", reviews: 0 });

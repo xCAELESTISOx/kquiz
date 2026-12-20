@@ -2,7 +2,7 @@ import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { api, auth, grammarApi, lastToday, pendingReviewCount, remembered, rememberToday, type GrammarStats } from "../lib/api";
 import { wordsWord } from "../lib/plural";
 import { bootDeadline, hideSplash, splashShown } from "../lib/splash";
-import type { QueueItem, Stats, StatsOverview } from "../lib/types";
+import type { QueueItem, Stats } from "../lib/types";
 import { CardsIcon, CloseIcon, HeadphonesIcon, LearnIcon, MicIcon, MoreIcon, PlusIcon, ShuffleIcon } from "../ui/icons";
 import { FirstWords } from "../ui/FirstWords";
 import { PracticeLinks } from "../ui/PracticeLinks";
@@ -39,24 +39,21 @@ export function TodayScreen() {
   // Last launch's numbers first, so the screen is never empty while the server answers.
   const [saved] = useState(lastToday);
   const [loaded, setLoaded] = useState<Stats | undefined>(saved?.stats);
-  const [overview, setOverview] = useState<StatsOverview | undefined>(remembered.statsOverview);
   // On launch the screen stays behind the splash until everything on it is in, so nothing shifts
   // after it shows; last launch's numbers are only the fallback for a server too slow to answer.
   const [ready, setReady] = useState(() => !splashShown());
   const [preview, setPreview] = useState<QueueItem[]>(saved?.preview ?? []);
   const [error, setError] = useState<string>();
-  const [leeches, setLeeches] = useState(() => remembered.leeches()?.items.length ?? 0);
   const [owner, setOwner] = useState(() => remembered.authStatus()?.user?.role === "owner");
   const [grammar, setGrammar] = useState<GrammarStats>();
 
   useEffect(() => {
     document.title = "KQuiz";
     // The whole queue, not just the preview: the session takes this answer instead of asking again.
-    Promise.all([api.stats(), api.queue("mixed", 200), api.statsOverview().catch(() => undefined)]).then(
-      ([s, q, o]) => {
+    Promise.all([api.stats(), api.queue("mixed", 200)]).then(
+      ([s, q]) => {
         const items = dueWords(q.items);
         setLoaded(s);
-        if (o) setOverview(o);
         setReady(true);
         setPreview(items);
         setError(undefined);
@@ -68,7 +65,6 @@ export function TodayScreen() {
         setReady(true);
       },
     );
-    api.leeches().then(({ items }) => setLeeches(items.length), () => {});
     // Grammar has its own session; its button shows only once there is grammar.
     grammarApi.stats().then(setGrammar, () => {});
     auth.status().then((s) => setOwner(s.user?.role === "owner"), () => {});
@@ -141,7 +137,7 @@ export function TodayScreen() {
         {!stats && !error && <div className="skeleton" />}
       </section>
 
-      {stats && !fresh && <TodayStats stats={stats} overview={overview} />}
+      {stats && !fresh && <TodayStats stats={stats} />}
 
       <div aria-live="polite">
         {error && <p className="notice notice-error">Couldn't load data: {error}. Reload the page.</p>}
@@ -197,7 +193,7 @@ export function TodayScreen() {
       </div>
 
       {more && stats && (
-        <MoreSheet onClose={() => setMore(false)} due={due} speechDue={speechDue} listenDue={listenDue} leeches={leeches} owner={owner} />
+        <MoreSheet onClose={() => setMore(false)} due={due} speechDue={speechDue} listenDue={listenDue} leeches={loaded?.leechCount ?? 0} owner={owner} />
       )}
     </main>
   );
@@ -206,10 +202,11 @@ export function TodayScreen() {
 const DAYS = 14;
 
 /** A glance at how it goes: the streak, today, and the last two weeks of reviews as bars. */
-function TodayStats({ stats, overview }: { stats: Stats; overview?: StatsOverview }) {
-  const days = overview?.activity.slice(-DAYS) ?? [];
+function TodayStats({ stats }: { stats: Stats }) {
+  // A snapshot saved by an older version has neither.
+  const days = stats.activity?.slice(-DAYS) ?? [];
   const top = Math.max(...days.map((d) => d.reviews), 1);
-  const streak = overview?.streak.current ?? 0;
+  const streak = stats.streak?.current ?? 0;
   return (
     <a className="today-stats" href="#/stats" aria-label="Stats">
       <dl className="today-stats-facts">
