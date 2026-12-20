@@ -6,6 +6,7 @@ import { cards as cardRows, fsrsSettings, reviewLog, reviewStates, users } from 
 import { currentWeights, getFsrsSetup, schedulerFor } from "./fsrs.js";
 import { reviewModes } from "./newCards.js";
 import { applyRating, ratings, type RatingName, type ReviewMode } from "./review.js";
+import { dayNumber } from "./time.js";
 
 /** The FSRS authors suggest about this many reviews before personal weights beat the defaults. */
 export const MIN_REVIEWS = 1000;
@@ -18,17 +19,7 @@ export type LoggedReview = { cardId: number; rating: RatingName; reviewedAt: Dat
 
 /** Day number of an instant in `timeZone`, with days starting at 4 am local time. */
 export function reviewDay(at: Date, timeZone: string): number {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    year: "numeric",
-    month: "numeric",
-    day: "numeric",
-    hour: "numeric",
-    hourCycle: "h23",
-  }).formatToParts(at);
-  const part = (type: string) => Number(parts.find((p) => p.type === type)!.value);
-  const localMidnight = Date.UTC(part("year"), part("month") - 1, part("day"));
-  return Math.floor(localMidnight / 86_400_000) - (part("hour") < DAY_STARTS_AT_HOUR ? 1 : 0);
+  return dayNumber(at, timeZone, DAY_STARTS_AT_HOUR);
 }
 
 /**

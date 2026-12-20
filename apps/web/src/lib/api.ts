@@ -202,7 +202,8 @@ function cardsPath(query: CardsQuery): string {
   return `/cards?${params}`;
 }
 
-const statsOverviewPath = () => `/stats?tz=${-new Date().getTimezoneOffset()}`;
+// Days are counted in the owner's time zone on the server, the same for every screen.
+const statsOverviewPath = () => "/stats";
 
 /** Keeps the remembered card lists in step with a change made here; `null` means the card is gone. */
 function rememberCard(id: number, card: Card | null) {
