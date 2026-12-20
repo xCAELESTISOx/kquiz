@@ -1,23 +1,19 @@
+import { koreanKey, split } from "@kquiz/korean";
 import type { RatingName } from "./types";
 
 // Typing the word in Hangul: by its sound, by its translation, into an example. The answer is checked
 // syllable by syllable, and a wrong syllable is told apart down to its letters (ㅓ for ㅗ, a missing
 // 받침), since that is where the word was misremembered or misheard.
 
-const INITIALS = [..."ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ"];
-const VOWELS = [..."ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ"];
-const FINALS = ["", ..."ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ"];
-
 /** A syllable's letters: initial, vowel and final ("" when there is none). Undefined for anything else. */
 export function letters(syllable: string): [string, string, string] | undefined {
-  const code = syllable.charCodeAt(0) - 0xac00;
-  if (syllable.length !== 1 || code < 0 || code > 11171) return undefined;
-  return [INITIALS[Math.floor(code / 588)]!, VOWELS[Math.floor((code % 588) / 28)]!, FINALS[code % 28]!];
+  const s = split(syllable);
+  return s ? [s.initial, s.vowel, s.final] : undefined;
 }
 
 /** Punctuation and spacing don't count: 안녕하세요! = 안녕 하세요. */
 function syllables(text: string): string[] {
-  return [...text.normalize("NFC").replace(/[\s.,!?~…'"·-]/g, "")];
+  return [...koreanKey(text)];
 }
 
 export type MarkStatus = "ok" | "wrong" | "missing";

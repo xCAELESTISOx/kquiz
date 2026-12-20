@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { createCards } from "./cardStore.js";
-import { shuffle } from "./reviewStore.js";
 import { testApp } from "./testing.js";
 import { OWNER_ID } from "./users.js";
 
@@ -257,17 +256,6 @@ describe("new words", () => {
     expect((await t.request("/settings")).json).toEqual({ newPerDay: 15 });
     expect((await t.request("/settings", { method: "PATCH", body: { newPerDay: -1 } })).status).toBe(400);
     expect((await t.request("/settings", { method: "PATCH", body: { newPerDay: 20 } })).json).toEqual({ newPerDay: 20 });
-  });
-});
-
-describe("shuffle", () => {
-  it("mixes the order and keeps every item", () => {
-    const values = [0, 0, 0];
-    expect(shuffle([1, 2, 3, 4], () => values.shift()!)).toEqual([2, 3, 4, 1]);
-    const many = Array.from({ length: 50 }, (_, i) => i);
-    const mixed = shuffle(many);
-    expect([...mixed].sort((a, b) => a - b)).toEqual(many);
-    expect(mixed).not.toEqual(many);
   });
 });
 

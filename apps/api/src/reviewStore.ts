@@ -1,3 +1,4 @@
+import { shuffled as shuffle } from "@kquiz/korean";
 import { and, asc, count, eq, inArray, isNotNull, lte, sql } from "drizzle-orm";
 import { isKoreanOnly } from "./cards.js";
 import { cardConditions, toCardDto, type CardDto, type CardQuery } from "./cardStore.js";
@@ -156,15 +157,6 @@ export function spreadCards(items: QueueItem[], random = Math.random, gap = 8): 
   return out;
 }
 
-/** A shuffled copy (Fisher–Yates). */
-export function shuffle<T>(items: T[], random = Math.random): T[] {
-  const mixed = [...items];
-  for (let i = mixed.length - 1; i > 0; i--) {
-    const j = Math.floor(random() * (i + 1));
-    [mixed[i], mixed[j]] = [mixed[j]!, mixed[i]!];
-  }
-  return mixed;
-}
 
 export type ReviewInput = {
   /** Client UUID; resending the same review is a no-op. */

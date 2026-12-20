@@ -1,20 +1,8 @@
+import { hasHangul, isKoreanOnly, normalizeKorean } from "@kquiz/korean";
 import type { NewCard } from "./types";
 
-// Mirrors apps/api/src/cards.ts so the Add screen can preview instantly; the server stays the authority.
-const KOREAN_ONLY = /^[\p{Script=Hangul}\s.,!?~…'"·-]+$/u;
-const HAS_HANGUL = /\p{Script=Hangul}/u;
-
-export function isKoreanOnly(text: string): boolean {
-  return KOREAN_ONLY.test(text);
-}
-
-export function hasHangul(text: string): boolean {
-  return HAS_HANGUL.test(text);
-}
-
-export function normalizeKorean(text: string): string {
-  return text.normalize("NFC").trim().replace(/\s+/g, " ");
-}
+// The same checks as the server (apps/api/src/cards.ts), so the Add screen can preview instantly; the server stays the authority.
+export { hasHangul, isKoreanOnly, normalizeKorean } from "@kquiz/korean";
 
 export interface BulkLine {
   line: number;

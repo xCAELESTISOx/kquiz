@@ -5,6 +5,7 @@
 // topic or a syllable, spelled and so sounding alike letter by letter (사과 next to 사각, 바지 next to 비자). Words whose translation overlaps the card's are left out, or two options
 // would both be right. A word linked as similar (similar.ts) does come in, as one of the options:
 // picking it is the confusion the link is about, and the app answers it with a hint, not a mistake.
+import { jamo } from "@kquiz/korean";
 import { and, eq, inArray, isNotNull } from "drizzle-orm";
 import type { Db } from "./db/client.js";
 import { cards } from "./db/schema.js";
@@ -36,17 +37,8 @@ function kind(korean: string): "phrase" | "predicate" | "word" {
 
 const syllables = (korean: string) => [...korean.replace(/[^가-힣]/g, "")];
 
-const INITIALS = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ";
-const MEDIALS = "ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ";
-const FINALS = ["", ..."ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ"];
-
 /** The letters of a word, syllable by syllable: 사과 → ㅅㅏㄱㅘ. */
-export function jamo(korean: string): string[] {
-  return syllables(korean).flatMap((s) => {
-    const n = s.charCodeAt(0) - 0xac00;
-    return [INITIALS[Math.floor(n / 588)]!, MEDIALS[Math.floor((n % 588) / 28)]!, FINALS[n % 28]!].filter(Boolean);
-  });
-}
+export { jamo };
 
 /** How far apart two words are in letters, 0 (the same) to 1 (nothing in common). */
 export function letterDistance(a: string, b: string): number {
