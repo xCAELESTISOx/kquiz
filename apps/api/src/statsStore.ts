@@ -8,6 +8,9 @@ import { reviewable } from "./reviewStore.js";
 import { taskStats, type TaskStats } from "./taskStats.js";
 import { levelCounts, type Level } from "./wordScore.js";
 import { dayGrid, type DayGrid } from "./time.js";
+import { reviewActivity, reviewDayIn, reviewStreak, type Streak } from "./activity.js";
+
+export { reviewStreak, type Streak };
 
 const DAY = 86_400_000;
 export const ACTIVITY_DAYS = 7 * 17;
@@ -36,7 +39,7 @@ type ByMode<T> = Record<string, T>;
 export type StatsOverview = {
   /** Local date (YYYY-MM-DD) in the client's time zone. */
   today: string;
-  streak: { current: number; best: number; reviewedToday: boolean };
+  streak: Streak;
   /** Reviews per local day, oldest first, ending today. */
   activity: { day: string; reviews: number }[];
   /**
@@ -81,50 +84,6 @@ export type StatsOverview = {
   /** How many words stand at each level of their score (wordScore.ts). */
   levels: Record<Level, number>;
 };
-
-/** The local day of each review, in SQL, on `grid`. */
-function reviewDayIn(grid: DayGrid) {
-  return sql<number>`cast((${reviewLog.reviewedAt} + ${grid.shift}) / ${DAY} as integer)`;
-}
-
-export type Streak = StatsOverview["streak"];
-
-/**
- * Days in a row with at least one review, in the owner's time zone; still alive today until the
- * day is over. The one count of the streak for every screen and the connector.
- */
-export function reviewStreak(db: Db, userId: number, grid: DayGrid): Streak {
-  const localDay = reviewDayIn(grid);
-  const days = db
-    .selectDistinct({ day: localDay })
-    .from(reviewLog)
-    .innerJoin(cards, eq(cards.id, reviewLog.cardId))
-    .where(eq(cards.userId, userId))
-    .orderBy(desc(localDay))
-    .limit(3660)
-    .all()
-    .map((r) => r.day);
-  return { ...streaks(days, grid.today), reviewedToday: days[0] === grid.today };
-}
-
-/** Reviews per local day, oldest first, the last `days` days ending today. */
-export function reviewActivity(db: Db, userId: number, grid: DayGrid, days: number): StatsOverview["activity"] {
-  const localDay = reviewDayIn(grid);
-  const perDay = new Map(
-    db
-      .select({ day: localDay, n: sql<number>`count(*)` })
-      .from(reviewLog)
-      .innerJoin(cards, eq(cards.id, reviewLog.cardId))
-      .where(and(eq(cards.userId, userId), gte(reviewLog.reviewedAt, grid.startOf(grid.today - days + 1))))
-      .groupBy(localDay)
-      .all()
-      .map((r) => [r.day, r.n]),
-  );
-  return Array.from({ length: days }, (_, i) => {
-    const day = grid.today - days + 1 + i;
-    return { day: grid.dateOf(day), reviews: perDay.get(day) ?? 0 };
-  });
-}
 
 /** Days start at midnight in `timeZone`, the owner's (TIME_ZONE). */
 export function statsOverview(db: Db, userId: number, now: Date, timeZone: string): StatsOverview {
@@ -330,24 +289,6 @@ function countPhones(into: Map<string, { attempts: number; errors: number }>, ta
     w.errors += Math.min(wrong.get(phone) ?? 0, n);
     into.set(phone, w);
   }
-}
-
-/** Current and longest runs of consecutive days; `days` is distinct and newest first. */
-export function streaks(days: number[], today: number): { current: number; best: number } {
-  let current = 0;
-  let expected = days[0] === today ? today : today - 1;
-  for (const day of days) {
-    if (day !== expected) break;
-    current += 1;
-    expected -= 1;
-  }
-  let best = 0;
-  let run = 0;
-  for (let i = 0; i < days.length; i++) {
-    run = i > 0 && days[i - 1]! - days[i]! === 1 ? run + 1 : 1;
-    best = Math.max(best, run);
-  }
-  return { current, best };
 }
 
 /**

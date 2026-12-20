@@ -224,6 +224,12 @@ export interface Stats {
    * `pool` not started; `next` the Korean of what "Learn" comes to.
    */
   newCards: { queued: number; learning: number; next: string[]; started: number; fresh: number; pool: number };
+  /** Days in a row with reviews, the same count as on Statistics. */
+  streak: { current: number; best: number; reviewedToday: boolean };
+  /** Reviews per day, the last two weeks ending today. */
+  activity: { day: string; reviews: number }[];
+  /** Cards that count as hard ("Hard cards" in More). */
+  leechCount: number;
 }
 
 /** PATCH /api/cards/:id: any field; "" clears an optional one. */
