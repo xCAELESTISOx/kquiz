@@ -5,6 +5,8 @@ import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import * as schema from "./schema.js";
 
 export type Db = BetterSQLite3Database<typeof schema>;
+/** A transaction on it: the same queries, so helpers that only query take `Db | Tx`. */
+export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
 const migrationsFolder = fileURLToPath(new URL("../../drizzle", import.meta.url));
 

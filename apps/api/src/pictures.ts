@@ -5,7 +5,7 @@ import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import sharp from "sharp";
 import { z } from "zod";
 import { koreanKey, normalizeKorean } from "./cards.js";
-import type { Db } from "./db/client.js";
+import type { Db, Tx } from "./db/client.js";
 import { cards, pictureLibrary, pictures } from "./db/schema.js";
 
 // Pictures of words. Any shape is welcome (the app lays it into a fixed frame); every picture is
@@ -56,7 +56,7 @@ export async function processPicture(input: Buffer): Promise<Processed> {
 }
 
 /** Stores a processed picture (once per content) and returns the reference a card keeps. */
-export function storePicture(db: Db, picture: Processed, hasText: boolean, from: "own" | "library", now = new Date()): CardPictureRef {
+export function storePicture(db: Db | Tx, picture: Processed, hasText: boolean, from: "own" | "library", now = new Date()): CardPictureRef {
   db.insert(pictures)
     .values({ hash: picture.hash, mime: picture.mime, width: picture.width, height: picture.height, hasText, data: picture.data, createdAt: now })
     .onConflictDoUpdate({ target: pictures.hash, set: { hasText } })
@@ -95,7 +95,7 @@ function libraryRefs(db: Db, keys: string[]): Map<string, CardPictureRef> {
 }
 
 /** The picture a new card starts with: the library's for its word, if any. */
-export function libraryPictureFor(db: Db, key: string): CardPictureRef | null {
+export function libraryPictureFor(db: Db | Tx, key: string): CardPictureRef | null {
   return libraryRefs(db, [key]).get(key) ?? null;
 }
 
@@ -123,7 +123,7 @@ export function applyLibrary(db: Db, keys?: string[]): number {
 }
 
 /** Drops pictures no card and no library entry points at any more. */
-export function prunePictures(db: Db): number {
+export function prunePictures(db: Db | Tx): number {
   return db.run(sql`
     DELETE FROM pictures WHERE hash NOT IN (SELECT picture_hash FROM picture_library)
       AND hash NOT IN (SELECT json_extract(picture, '$.hash') FROM cards WHERE picture IS NOT NULL AND json_extract(picture, '$.hash') IS NOT NULL)
@@ -175,7 +175,7 @@ export async function importLibrary(db: Db, entries: LibraryEntry[], now = new D
     }
     db.transaction((tx) => {
       const size = tx.select({ n: sql<number>`count(*)` }).from(pictureLibrary).get()!.n;
-      storePicture(tx as unknown as Db, processed, entry.hasText ?? false, "library", now);
+      storePicture(tx, processed, entry.hasText ?? false, "library", now);
       for (const key of keys) {
         touched.add(key);
         const old = tx.select({ hash: pictureLibrary.pictureHash }).from(pictureLibrary).where(eq(pictureLibrary.koreanKey, key)).get();
@@ -230,10 +230,10 @@ export function setCardPicture(
       choice === "none"
         ? ({ from: "none" } as const)
         : choice === "library"
-          ? libraryPictureFor(tx as unknown as Db, card.key)
-          : storePicture(tx as unknown as Db, choice.own, choice.hasText, "own", now);
+          ? libraryPictureFor(tx, card.key)
+          : storePicture(tx, choice.own, choice.hasText, "own", now);
     tx.update(cards).set({ picture, updatedAt: now }).where(eq(cards.id, cardId)).run();
-    prunePictures(tx as unknown as Db);
+    prunePictures(tx);
     return { picture };
   });
 }

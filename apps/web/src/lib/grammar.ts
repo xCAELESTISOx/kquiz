@@ -2,12 +2,12 @@
 // conjugation rules (@kquiz/korean), so any sentence can be asked in any task, and wrong options
 // are mistakes a learner really makes (듣어야, 들아야), not stored strings.
 import { ACTIVE_POINTS } from "@kquiz/contract";
-import { build, check, conjClass, mistakes, rule, shuffled, type Final, type Pos } from "@kquiz/korean";
+import { build, check, conjClass, mistakes, rule, shuffled, type ConjClass, type Final, type Pos } from "@kquiz/korean";
 
 export interface GrammarSlot {
   lemma: string;
   pos: Pos;
-  cls?: string;
+  cls?: ConjClass;
   pattern: string;
   final: Final;
 }
@@ -66,7 +66,7 @@ const needsSlot = (kind: GrammarTask["kind"]) => kind === "choose" || kind === "
 
 /** The finished form for a slot. */
 export function formOf(slot: GrammarSlot) {
-  return build({ lemma: slot.lemma, pos: slot.pos, ...(slot.cls ? { cls: slot.cls as never } : {}) }, slot.pattern, slot.final);
+  return build({ lemma: slot.lemma, pos: slot.pos, ...(slot.cls ? { cls: slot.cls } : {}) }, slot.pattern, slot.final);
 }
 
 /** The sentence as text, and the form in it to mark. */
@@ -157,7 +157,7 @@ export function chooseOptions(sentence: GrammarSentence, point: GrammarPoint, ot
   const right = formOf(slot);
   const taken = new Set([right.form, ...right.alts, ...right.spacing]);
   const wrong: { form: string; why?: string }[] = [];
-  const word = { lemma: slot.lemma, pos: slot.pos, ...(slot.cls ? { cls: slot.cls as never } : {}) };
+  const word = { lemma: slot.lemma, pos: slot.pos, ...(slot.cls ? { cls: slot.cls } : {}) };
   for (const m of mistakes(word, slot.pattern, slot.final)) {
     if (!taken.has(m.form)) wrong.push({ form: m.form, why: m.kind });
     taken.add(m.form);
@@ -198,7 +198,7 @@ export function buildTiles(sentence: GrammarSentence, random: Random = Math.rand
   const extra: string[] = [];
   if (sentence.slot) {
     const slot = sentence.slot;
-    for (const m of mistakes({ lemma: slot.lemma, pos: slot.pos, ...(slot.cls ? { cls: slot.cls as never } : {}) }, slot.pattern, slot.final)) {
+    for (const m of mistakes({ lemma: slot.lemma, pos: slot.pos, ...(slot.cls ? { cls: slot.cls } : {}) }, slot.pattern, slot.final)) {
       const words = (sentence.before + m.form + sentence.after).split(/\s+/).filter(Boolean);
       for (const w of words) if (!answer.includes(w) && !extra.includes(w)) extra.push(w);
       if (extra.length >= 2) break;
@@ -222,7 +222,7 @@ export function checkTyped(answer: string, slot: GrammarSlot): TypeResult {
 
 /** One line on what went wrong with a picked or typed form, when it is a known kind of mistake. */
 export function whyWrong(slot: GrammarSlot, given: string): string | undefined {
-  const word = { lemma: slot.lemma, pos: slot.pos, ...(slot.cls ? { cls: slot.cls as never } : {}) };
+  const word = { lemma: slot.lemma, pos: slot.pos, ...(slot.cls ? { cls: slot.cls } : {}) };
   const kind = mistakes(word, slot.pattern, slot.final).find((m) => m.form === given.trim())?.kind;
   const how = rule(word);
   switch (kind) {
@@ -254,7 +254,7 @@ export function formationRows(point: GrammarPoint, max = 4): { lemma: string; fo
     const slot = { ...s.slot, final: { style: "formal" as const } };
     try {
       const cls = classOf(slot) ?? slot.pos;
-      const word = { lemma: slot.lemma, pos: slot.pos, ...(slot.cls ? { cls: slot.cls as never } : {}) };
+      const word = { lemma: slot.lemma, pos: slot.pos, ...(slot.cls ? { cls: slot.cls } : {}) };
       rows.push({ lemma: slot.lemma, form: formOf(slot).form, rule: slot.pos === "noun" ? null : rule(word), cls });
     } catch {
       // A sentence-specific pattern may not apply to the point's own; skip it.

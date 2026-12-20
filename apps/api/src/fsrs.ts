@@ -4,6 +4,9 @@ import type { Db } from "./db/client.js";
 import { fsrsSettings } from "./db/schema.js";
 import type { ReviewMode } from "./review.js";
 
+/** What has its own FSRS settings: each review mode of words, and grammar. */
+export type ScheduleMode = ReviewMode | "grammar";
+
 export const DEFAULT_RETENTION = 0.9;
 /** Lower retention means fewer reviews and more forgetting; outside this range FSRS works poorly. */
 export const RETENTION_RANGE = { min: 0.85, max: 0.95 } as const;
@@ -12,7 +15,7 @@ export type FsrsSetup = { desiredRetention: number; weights: number[] | null };
 
 type Reader = Pick<Db, "select">;
 
-export function getFsrsSetup(db: Reader, userId: number, mode: ReviewMode): FsrsSetup {
+export function getFsrsSetup(db: Reader, userId: number, mode: ScheduleMode): FsrsSetup {
   const row = db
     .select()
     .from(fsrsSettings)

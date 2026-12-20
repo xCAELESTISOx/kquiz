@@ -10,7 +10,7 @@
 // step, to be passed in that session and checked again later. The owner can also mark a word they already know as learned (markLearned).
 import { NEW_PER_SESSION } from "@kquiz/contract";
 import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
-import type { Db } from "./db/client.js";
+import type { Db, Tx } from "./db/client.js";
 import { cards, reviewStates, sessionLogs } from "./db/schema.js";
 import { toCardDto, type CardDto } from "./cardStore.js";
 import { withSimilar } from "./similar.js";
@@ -32,14 +32,14 @@ export const LADDER_STEPS = 3;
 /** How long a word up the ladder waits before it is checked, so the check is from memory. */
 export const CHECK_AFTER = 3 * 3_600_000;
 
-type Tx = Pick<Db, "insert" | "update">;
+type Writer = Pick<Db, "insert" | "update">;
 
 const HOUR = 3_600_000;
 /** A word missed while learning comes back this much later the same day (or at midnight, if sooner). */
 export const SHAKY_DELAY = 2 * HOUR;
 
 /** Puts cards into reviews with fresh schedules in every mode, due at `due` (now by default). */
-export function introduce(tx: Tx, ids: number[], how: "direct" | "daily" | "early" | "learned", now: Date, due = now) {
+export function introduce(tx: Writer, ids: number[], how: "direct" | "daily" | "early" | "learned", now: Date, due = now) {
   if (!ids.length) return;
   tx.update(cards).set({ introducedAt: now, introduction: how }).where(inArray(cards.id, ids)).run();
   const state = toStateRow({ ...newReviewState(now), due });
@@ -225,7 +225,7 @@ export function learningWords(
       .orderBy(asc(cards.learningAt), asc(cards.id))
       .all();
     const free = room(counts(tx, userId, now));
-    if (free > 0) active.push(...pick(tx as unknown as Db, userId, free, now));
+    if (free > 0) active.push(...pick(tx, userId, free, now));
     const pool =
       tx
         .select({ n: sql<number>`count(*)` })
@@ -240,7 +240,7 @@ export function learningWords(
         ...(row.learnMetAt ? { met: true } : {}),
       })),
     ];
-    withSimilar(tx as unknown as Db, userId, items.map((i) => i.card));
+    withSimilar(tx, userId, items.map((i) => i.card));
     // Pictures of the words that join next from the pool, so the app can fetch them before they are met.
     const upcoming = tx
       .select()
@@ -257,7 +257,7 @@ export function learningWords(
 }
 
 /** Takes the next `n` words from the pool (oldest added first) into learning, `except` one just skipped. */
-function pick(tx: Db, userId: number, n: number, now: Date, except?: number) {
+function pick(tx: Db | Tx, userId: number, n: number, now: Date, except?: number) {
   const rows = tx
     .select()
     .from(cards)
@@ -311,8 +311,8 @@ export function answerLearning(db: Db, userId: number, id: number, ok: boolean, 
     }
     tx.update(cards).set({ learnStep: step, learnPassedAt: now, learningAt: null, learnMetAt: row.learnMetAt ?? now }).where(where).run();
     // Its place on the ladder goes to the next new word.
-    const [next] = room(counts(tx, userId, now)) > 0 ? pick(tx as unknown as Db, userId, 1, now) : [];
-    return { status: "passed", next: next ? { card: withSimilar(tx as unknown as Db, userId, [toCardDto(next)])[0]!, step: 0 } : null };
+    const [next] = room(counts(tx, userId, now)) > 0 ? pick(tx, userId, 1, now) : [];
+    return { status: "passed", next: next ? { card: withSimilar(tx, userId, [toCardDto(next)])[0]!, step: 0 } : null };
   });
 }
 
@@ -329,8 +329,8 @@ export function skipLearning(db: Db, userId: number, id: number, now: Date): Ski
     if (!row) return { status: "not_found" };
     if (row.introducedAt || row.learnPassedAt || row.learnStep > 0 || row.learnMetAt) return { status: "not_new" };
     tx.update(cards).set({ learningAt: null, learnStep: 0, skippedAt: now, metSession: null }).where(eq(cards.id, id)).run();
-    const [next] = room(counts(tx, userId, now)) > 0 ? pick(tx as unknown as Db, userId, 1, now, id) : [];
-    return { status: "skipped", next: next ? { card: withSimilar(tx as unknown as Db, userId, [toCardDto(next)])[0]!, step: 0 } : null };
+    const [next] = room(counts(tx, userId, now)) > 0 ? pick(tx, userId, 1, now, id) : [];
+    return { status: "skipped", next: next ? { card: withSimilar(tx, userId, [toCardDto(next)])[0]!, step: 0 } : null };
   });
 }
 
