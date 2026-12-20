@@ -1,7 +1,7 @@
 import { and, eq, gt, lte, sql } from "drizzle-orm";
 import type { Db } from "./db/client.js";
 import { cards, reviewStates } from "./db/schema.js";
-import { startOfDay } from "./newCards.js";
+import { startOfDay } from "./time.js";
 import type { ReviewMode } from "./review.js";
 import { reviewable, shuffle, toQueueItem, withVoices, type QueueItem } from "./reviewStore.js";
 import { withSimilar } from "./similar.js";

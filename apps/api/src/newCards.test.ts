@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { createCards } from "./cardStore.js";
-import { startOfDay } from "./newCards.js";
 import { shuffle } from "./reviewStore.js";
 import { testApp } from "./testing.js";
 import { OWNER_ID } from "./users.js";
@@ -19,15 +18,6 @@ function fromClaude(t: Awaited<ReturnType<typeof signedIn>>, n: number) {
 }
 
 const HOUR = 3_600_000;
-
-describe("startOfDay", () => {
-  it("finds local midnight", () => {
-    // 01:30 in Seoul (UTC+9) is still the previous day in UTC.
-    expect(startOfDay(new Date("2026-10-19T16:30:00Z"), "Asia/Seoul").toISOString()).toBe("2026-10-19T15:00:00.000Z");
-    expect(startOfDay(new Date("2026-10-19T14:59:59Z"), "Asia/Seoul").toISOString()).toBe("2026-10-18T15:00:00.000Z");
-    expect(startOfDay(new Date("2026-10-19T10:00:00Z"), "UTC").toISOString()).toBe("2026-10-19T00:00:00.000Z");
-  });
-});
 
 describe("new words", () => {
   it("wait in the pool, a few learned at a time, oldest first", async () => {

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { recordAttempt } from "./attemptStore.js";
 import type { ScoreResult } from "./scorer.js";
-import { ACTIVITY_DAYS, FORECAST_DAYS, HISTORY_DAYS, streaks, zoneOffset } from "./statsStore.js";
+import { ACTIVITY_DAYS, FORECAST_DAYS, HISTORY_DAYS, streaks } from "./statsStore.js";
 import { testApp } from "./testing.js";
 import { OWNER_ID } from "./users.js";
 
@@ -31,20 +31,10 @@ describe("streaks", () => {
   });
 });
 
-describe("zoneOffset", () => {
-  it("gives minutes east of UTC", () => {
-    expect(zoneOffset("Asia/Seoul")).toBe(540);
-    expect(zoneOffset("UTC")).toBe(0);
-    expect(zoneOffset("America/New_York", new Date("2026-01-15T12:00:00Z"))).toBe(-300);
-  });
-});
-
 describe("GET /stats", () => {
-  it("requires a session and a sane time zone", async () => {
+  it("requires a session", async () => {
     const t = testApp();
     expect((await t.request("/stats")).status).toBe(401);
-    await t.signIn();
-    expect((await t.request("/stats?tz=9999")).status).toBe(400);
   });
 
   it("reports streak, activity, forecast, retention and card states in the owner's days", async () => {
@@ -70,12 +60,13 @@ describe("GET /stats", () => {
     await review(new Date(start.getTime() + 3 * DAY), "good", "speech");
 
     t.clock.now = new Date("2026-10-18T16:00:00Z"); // 01:00 on the 19th in Seoul, the 18th in UTC
-    const seoul = (await t.request("/stats?tz=540")).json;
+    const seoul = (await t.request("/stats")).json;
     expect(seoul.today).toBe("2026-10-19");
     expect(seoul.streak).toEqual({ current: 2, best: 2, reviewedToday: false });
-    const utc = (await t.request("/stats?tz=0")).json;
-    expect(utc.today).toBe("2026-10-18");
-    expect(utc.streak).toMatchObject({ current: 2, reviewedToday: true });
+    // The owner's zone (TIME_ZONE) decides, not the offset an older client sends.
+    const withOffset = (await t.request("/stats?tz=0")).json;
+    expect(withOffset.today).toBe("2026-10-19");
+    expect(withOffset.streak).toEqual(seoul.streak);
 
     expect(seoul.activity).toHaveLength(ACTIVITY_DAYS);
     expect(seoul.activity.at(-1)).toEqual({ day: "2026-10-19", reviews: 0 });
@@ -113,7 +104,7 @@ describe("GET /stats", () => {
     await t.signIn();
     t.clock.now = new Date("2026-10-15T01:00:00Z");
     for (const korean of ["물", "불", "꽃"]) await t.request("/cards", { body: { korean, meaning: "x" } });
-    const stats = (await t.request("/stats?tz=540")).json;
+    const stats = (await t.request("/stats")).json;
     // Every word is due today in each of its modes, but is one word to go over.
     expect(stats.forecast[0].words).toBe(3);
     expect(stats.forecast[0].due.meaning).toBe(3);

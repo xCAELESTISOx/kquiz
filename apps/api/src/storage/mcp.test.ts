@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { openDb } from "../db/client.js";
 import { reviewLog, reviewStates, users } from "../db/schema.js";
 import { phoneStats } from "../db/schema.js";
-import { SqliteCardStore, SqliteOAuthStore, sqliteStores, streakDays } from "./mcp.js";
+import { SqliteCardStore, SqliteOAuthStore, sqliteStores } from "./mcp.js";
 import { introduceEarly } from "../newCards.js";
 import { eq } from "drizzle-orm";
 import { OWNER_ID } from "../users.js";
@@ -80,8 +80,8 @@ describe("SqliteCardStore", () => {
       { userId: OWNER_ID, phone: "k͈", attempts: 4, errors: 1 },
     ]).run();
     expect(await store.stats(new Date(now.getTime() + 60_000))).toMatchObject({ cards: 2, dueSpeech: 1, streakDays: 3 });
-    expect(streakDays(db, OWNER_ID, new Date(now.getTime() + day))).toBe(3);
-    expect(streakDays(db, OWNER_ID, new Date(now.getTime() + 2 * day))).toBe(0);
+    expect(await store.stats(new Date(now.getTime() + day))).toMatchObject({ streakDays: 3 });
+    expect(await store.stats(new Date(now.getTime() + 2 * day))).toMatchObject({ streakDays: 0 });
     expect(await store.weakSounds(1)).toEqual([{ phone: "ʌ", attempts: 10, errors: 6, errorRate: 0.6 }]);
   });
 });

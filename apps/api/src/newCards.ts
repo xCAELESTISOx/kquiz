@@ -14,6 +14,7 @@ import { cards, reviewStates, sessionLogs } from "./db/schema.js";
 import { toCardDto, type CardDto } from "./cardStore.js";
 import { withSimilar } from "./similar.js";
 import { newReviewState, toStateRow, type ReviewMode } from "./review.js";
+import { nextMidnight } from "./time.js";
 
 export const reviewModes: ReviewMode[] = ["meaning", "speech", "listening"];
 
@@ -31,27 +32,6 @@ export const LADDER_STEPS = 3;
 export const CHECK_AFTER = 3 * 3_600_000;
 
 type Tx = Pick<Db, "insert" | "update">;
-
-/** Midnight of `now`'s day in `timeZone`. */
-export function startOfDay(now: Date, timeZone: string): Date {
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat("en-US", {
-      timeZone,
-      hourCycle: "h23",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-    })
-      .formatToParts(now)
-      .map((p) => [p.type, Number(p.value)]),
-  ) as Record<string, number>;
-  const wallClock = Date.UTC(parts.year!, parts.month! - 1, parts.day!, parts.hour!, parts.minute!, parts.second!);
-  const offset = wallClock - Math.floor(now.getTime() / 1000) * 1000;
-  return new Date(Date.UTC(parts.year!, parts.month! - 1, parts.day!) - offset);
-}
 
 const HOUR = 3_600_000;
 /** A word missed while learning comes back this much later the same day (or at midnight, if sooner). */
@@ -347,11 +327,6 @@ export function skipLearning(db: Db, userId: number, id: number, now: Date): Ski
   });
 }
 
-function nextMidnight(now: Date, timeZone: string): Date {
-  const tomorrow = new Date(startOfDay(now, timeZone).getTime() + 24 * HOUR);
-  // DST can make a day 23 or 25 hours long; the next midnight is what matters.
-  return startOfDay(new Date(tomorrow.getTime() + 2 * HOUR), timeZone);
-}
 
 /**
  * Takes words just learned into reviews: due at the start of the next day, or `SHAKY_DELAY` from now

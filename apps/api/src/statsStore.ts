@@ -7,6 +7,7 @@ import { fromStateRow, ratings, type ReviewMode } from "./review.js";
 import { reviewable } from "./reviewStore.js";
 import { taskStats, type TaskStats } from "./taskStats.js";
 import { levelCounts, type Level } from "./wordScore.js";
+import { dayGrid, type DayGrid } from "./time.js";
 
 const DAY = 86_400_000;
 export const ACTIVITY_DAYS = 7 * 17;
@@ -81,53 +82,59 @@ export type StatsOverview = {
   levels: Record<Level, number>;
 };
 
-/** Minutes east of UTC of an IANA time zone at `at` (540 for Asia/Seoul). */
-export function zoneOffset(timeZone: string, at = new Date()): number {
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat("en-US", { timeZone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" })
-      .formatToParts(at)
-      .map((p) => [p.type, Number(p.value)]),
-  );
-  const local = Date.UTC(parts.year!, parts.month! - 1, parts.day!, parts.hour!, parts.minute!);
-  return Math.round((local - Math.floor(at.getTime() / 60_000) * 60_000) / 60_000);
+/** The local day of each review, in SQL, on `grid`. */
+function reviewDayIn(grid: DayGrid) {
+  return sql<number>`cast((${reviewLog.reviewedAt} + ${grid.shift}) / ${DAY} as integer)`;
 }
 
-/** `tzOffsetMinutes` is minutes east of UTC (540 for Seoul), so days start at the owner's midnight. */
-export function statsOverview(db: Db, userId: number, now = new Date(), tzOffsetMinutes = 0): StatsOverview {
-  const shift = tzOffsetMinutes * 60_000;
-  const dayOf = (ms: number) => Math.floor((ms + shift) / DAY);
-  const dateOf = (day: number) => new Date(day * DAY).toISOString().slice(0, 10);
-  const startOf = (day: number) => new Date(day * DAY - shift);
-  const today = dayOf(now.getTime());
-  const localDay = sql<number>`cast((${reviewLog.reviewedAt} + ${shift}) / ${DAY} as integer)`;
-  const mine = eq(cards.userId, userId);
+export type Streak = StatsOverview["streak"];
 
-  // Streak: days with at least one review; it is still alive today until the day is over.
-  const reviewDays = db
+/**
+ * Days in a row with at least one review, in the owner's time zone; still alive today until the
+ * day is over. The one count of the streak for every screen and the connector.
+ */
+export function reviewStreak(db: Db, userId: number, grid: DayGrid): Streak {
+  const localDay = reviewDayIn(grid);
+  const days = db
     .selectDistinct({ day: localDay })
     .from(reviewLog)
     .innerJoin(cards, eq(cards.id, reviewLog.cardId))
-    .where(mine)
+    .where(eq(cards.userId, userId))
     .orderBy(desc(localDay))
     .limit(3660)
     .all()
     .map((r) => r.day);
-  const { current, best } = streaks(reviewDays, today);
+  return { ...streaks(days, grid.today), reviewedToday: days[0] === grid.today };
+}
 
+/** Reviews per local day, oldest first, the last `days` days ending today. */
+export function reviewActivity(db: Db, userId: number, grid: DayGrid, days: number): StatsOverview["activity"] {
+  const localDay = reviewDayIn(grid);
   const perDay = new Map(
     db
       .select({ day: localDay, n: sql<number>`count(*)` })
       .from(reviewLog)
       .innerJoin(cards, eq(cards.id, reviewLog.cardId))
-      .where(and(mine, gte(reviewLog.reviewedAt, startOf(today - ACTIVITY_DAYS + 1))))
+      .where(and(eq(cards.userId, userId), gte(reviewLog.reviewedAt, grid.startOf(grid.today - days + 1))))
       .groupBy(localDay)
       .all()
       .map((r) => [r.day, r.n]),
   );
-  const activity = Array.from({ length: ACTIVITY_DAYS }, (_, i) => {
-    const day = today - ACTIVITY_DAYS + 1 + i;
-    return { day: dateOf(day), reviews: perDay.get(day) ?? 0 };
+  return Array.from({ length: days }, (_, i) => {
+    const day = grid.today - days + 1 + i;
+    return { day: grid.dateOf(day), reviews: perDay.get(day) ?? 0 };
   });
+}
+
+/** Days start at midnight in `timeZone`, the owner's (TIME_ZONE). */
+export function statsOverview(db: Db, userId: number, now: Date, timeZone: string): StatsOverview {
+  const grid = dayGrid(now, timeZone);
+  const { shift, dayOf, dateOf, startOf, today } = grid;
+  const localDay = reviewDayIn(grid);
+  const mine = eq(cards.userId, userId);
+
+  const streak = reviewStreak(db, userId, grid);
+  const activity = reviewActivity(db, userId, grid, ACTIVITY_DAYS);
 
   const wordsPerDay = new Map(
     db
@@ -144,7 +151,6 @@ export function statsOverview(db: Db, userId: number, now = new Date(), tzOffset
     return { day: dateOf(day), words: wordsPerDay.get(day) ?? 0 };
   });
 
-  const forecast = Array.from({ length: FORECAST_DAYS }, (_, i) => ({ day: dateOf(today + i), due: {} as ByMode<number>, words: 0 }));
   const learned =
     db
       .select({ n: sql<number>`count(distinct ${reviewStates.cardId})` })
@@ -174,18 +180,52 @@ export function statsOverview(db: Db, userId: number, now = new Date(), tzOffset
     else if (state === 2) counts[mature ? "mature" : "young"] += n;
     else counts.learning += n;
   }
-  for (const entry of forecast) for (const mode of modes) entry.due[mode] = 0;
-  const reviews = simulateReviews(db, userId, now, today, dayOf);
-  for (const [day, byCard] of reviews) {
-    const entry = forecast[day - today]!;
-    entry.words = byCard.size;
-    for (const cardModes of byCard.values()) for (const mode of cardModes) entry.due[mode] = (entry.due[mode] ?? 0) + 1;
-  }
 
   const pending = newCards(db, userId, now);
 
+  return {
+    today: dateOf(today),
+    streak,
+    activity,
+    forecast: forecastDays(db, userId, now, grid, modes),
+    history,
+    learned,
+    learning: pending.learning,
+    toLearn: pending.queued,
+    pace: learnPace(db, userId, today, startOf, dayOf),
+    learnedDays: learnedPerDay(db, userId, today, startOf, dateOf, shift),
+    retention: retentionByMode(db, userId, now, modes),
+    targetRetention: Object.fromEntries([...modes].map((mode) => [mode, getFsrsSetup(db, userId, mode as ReviewMode).desiredRetention])),
+    cards: { total: db.select({ n: sql<number>`count(*)` }).from(cards).where(mine).get()?.n ?? 0, byMode },
+    speech: speechStats(db, userId, today, startOf, dateOf, dayOf),
+    ...taskStats(db, userId, now),
+    levels: levelCounts(db, userId, now),
+  };
+}
+
+/**
+ * See StatsOverview.forecast. `modes` are the modes with learned words (each day lists them all,
+ * with 0 when nothing is due); left out, they are looked up.
+ */
+export function forecastDays(db: Db, userId: number, now: Date, grid: DayGrid, modes?: Set<string>): StatsOverview["forecast"] {
+  modes ??= modesInUse(db, userId);
+  const forecast = Array.from({ length: FORECAST_DAYS }, (_, i) => ({
+    day: grid.dateOf(grid.today + i),
+    due: Object.fromEntries([...modes].map((mode) => [mode, 0])) as ByMode<number>,
+    words: 0,
+  }));
+  for (const [day, byCard] of simulateReviews(db, userId, now, grid.today, grid.dayOf)) {
+    const entry = forecast[day - grid.today]!;
+    entry.words = byCard.size;
+    for (const cardModes of byCard.values()) for (const mode of cardModes) entry.due[mode] = (entry.due[mode] ?? 0) + 1;
+  }
+  return forecast;
+}
+
+/** See StatsOverview.retention. */
+export function retentionByMode(db: Db, userId: number, now: Date, modes?: Set<string>): StatsOverview["retention"] {
   const retention: StatsOverview["retention"] = {};
-  for (const mode of modes) retention[mode] = { reviews: 0, recalled: 0 };
+  for (const mode of modes ?? modesInUse(db, userId)) retention[mode] = { reviews: 0, recalled: 0 };
   // Spelled out: drizzle leaves single-table columns unqualified, which would bind them to `p`.
   const previous = sql<number | null>`(
     select max(p.reviewed_at) from review_log p
@@ -195,7 +235,7 @@ export function statsOverview(db: Db, userId: number, now = new Date(), tzOffset
     .select({ mode: reviewLog.mode, rating: reviewLog.rating, at: reviewLog.reviewedAt, previous })
     .from(reviewLog)
     .innerJoin(cards, eq(cards.id, reviewLog.cardId))
-    .where(and(mine, gte(reviewLog.reviewedAt, new Date(now.getTime() - RETENTION_DAYS * DAY))))
+    .where(and(eq(cards.userId, userId), gte(reviewLog.reviewedAt, new Date(now.getTime() - RETENTION_DAYS * DAY))))
     .all();
   for (const { mode, rating, at, previous: prev } of recallRows) {
     if (prev === null || at.getTime() - prev < MIN_RECALL_GAP) continue;
@@ -203,25 +243,18 @@ export function statsOverview(db: Db, userId: number, now = new Date(), tzOffset
     r.reviews += 1;
     if (rating !== "again") r.recalled += 1;
   }
+  return retention;
+}
 
-  return {
-    today: dateOf(today),
-    streak: { current, best, reviewedToday: reviewDays[0] === today },
-    activity,
-    forecast,
-    history,
-    learned,
-    learning: pending.learning,
-    toLearn: pending.queued,
-    pace: learnPace(db, userId, today, startOf, dayOf),
-    learnedDays: learnedPerDay(db, userId, today, startOf, dateOf, shift),
-    retention,
-    targetRetention: Object.fromEntries([...modes].map((mode) => [mode, getFsrsSetup(db, userId, mode as ReviewMode).desiredRetention])),
-    cards: { total: db.select({ n: sql<number>`count(*)` }).from(cards).where(mine).get()?.n ?? 0, byMode },
-    speech: speechStats(db, userId, today, startOf, dateOf, dayOf),
-    ...taskStats(db, userId, now),
-    levels: levelCounts(db, userId, now),
-  };
+/** Modes that have learned words. */
+function modesInUse(db: Db, userId: number): Set<string> {
+  const rows = db
+    .selectDistinct({ mode: reviewStates.mode })
+    .from(reviewStates)
+    .innerJoin(cards, sql`${cards.id} = ${reviewStates.cardId}`)
+    .where(and(eq(cards.userId, userId), reviewable))
+    .all();
+  return new Set(rows.map((r) => r.mode));
 }
 
 function speechStats(
