@@ -10,6 +10,7 @@ import { answerLearning, introduceLearned, learningWords, markLearned, markMet, 
 import { linkParts } from "../phrases.js";
 import { linkSimilar, similarNoteSchema, unlinkSimilar } from "../similar.js";
 import { isExtraVoice } from "../voices.js";
+import { invalid, jsonBody } from "../http.js";
 
 export const MAX_BATCH = 50;
 
@@ -50,7 +51,7 @@ export function cardRoutes(db: Db, now: () => Date, timeZone: string) {
 
   app.get("/", (c) => {
     const query = listQuery.safeParse(c.req.query());
-    if (!query.success) return c.json({ error: "invalid_request", issues: query.error.issues }, 400);
+    if (!query.success) return invalid(c, query.error);
     return c.json(listCards(db, c.get("user").id, query.data));
   });
 
@@ -68,23 +69,23 @@ export function cardRoutes(db: Db, now: () => Date, timeZone: string) {
   });
 
   app.post("/", async (c) => {
-    const body = newCardSchema.safeParse(await c.req.json().catch(() => null));
-    if (!body.success) return c.json({ error: "invalid_request", issues: body.error.issues }, 400);
+    const body = newCardSchema.safeParse(await jsonBody(c));
+    if (!body.success) return invalid(c, body.error);
     const { created, duplicates } = createCards(db, c.get("user").id, [body.data], "app", now());
     if (duplicates[0]) return c.json({ error: "duplicate", existingId: duplicates[0].existingId }, 409);
     return c.json({ card: created[0] }, 201);
   });
 
   app.post("/bulk/preview", async (c) => {
-    const body = z.object({ text: z.string().max(100_000) }).safeParse(await c.req.json().catch(() => null));
-    if (!body.success) return c.json({ error: "invalid_request" }, 400);
+    const body = z.object({ text: z.string().max(100_000) }).safeParse(await jsonBody(c));
+    if (!body.success) return invalid(c);
     return c.json(parseBulk(body.data.text));
   });
 
   // Either pasted lines (`한국어 — translation`) or ready card objects; at most MAX_BATCH cards.
   app.post("/bulk", async (c) => {
-    const body = bulkBody.safeParse(await c.req.json().catch(() => null));
-    if (!body.success) return c.json({ error: "invalid_request", issues: body.error.issues }, 400);
+    const body = bulkBody.safeParse(await jsonBody(c));
+    if (!body.success) return invalid(c, body.error);
     let valid: z.infer<typeof newCardSchema>[];
     let rejected: { input: unknown; reason: string }[];
     if ("text" in body.data) {
@@ -138,8 +139,8 @@ export function cardRoutes(db: Db, now: () => Date, timeZone: string) {
   app.patch("/:id", async (c) => {
     const id = idParam.safeParse(c.req.param("id"));
     if (!id.success) return c.json({ error: "not_found" }, 404);
-    const patch = appPatchSchema.safeParse(await c.req.json().catch(() => null));
-    if (!patch.success) return c.json({ error: "invalid_request", issues: patch.error.issues }, 400);
+    const patch = appPatchSchema.safeParse(await jsonBody(c));
+    if (!patch.success) return invalid(c, patch.error);
     const result = updateCard(db, c.get("user").id, id.data, patch.data, now());
     if ("card" in result) return c.json(result);
     if (result.error === "duplicate") return c.json(result, 409);
@@ -151,8 +152,8 @@ export function cardRoutes(db: Db, now: () => Date, timeZone: string) {
     const id = idParam.safeParse(c.req.param("id"));
     const otherId = idParam.safeParse(c.req.param("otherId"));
     if (!id.success || !otherId.success) return c.json({ error: "not_found" }, 404);
-    const body = z.object({ note: similarNoteSchema.optional() }).safeParse(await c.req.json().catch(() => ({})));
-    if (!body.success) return c.json({ error: "invalid_request", issues: body.error.issues }, 400);
+    const body = z.object({ note: similarNoteSchema.optional() }).safeParse(await jsonBody(c, {}));
+    if (!body.success) return invalid(c, body.error);
     const userId = c.get("user").id;
     const result = linkSimilar(db, userId, id.data, otherId.data, body.data.note, now());
     if (result === "not_found") return c.json({ error: "not_found" }, 404);
@@ -173,8 +174,8 @@ export function cardRoutes(db: Db, now: () => Date, timeZone: string) {
   // One answer for a word being learned: up the ladder, one step down, or into reviews (newCards.ts).
   app.post("/:id/learning", async (c) => {
     const id = idParam.safeParse(c.req.param("id"));
-    const body = z.object({ ok: z.boolean() }).safeParse(await c.req.json().catch(() => null));
-    if (!body.success) return c.json({ error: "invalid_request", issues: body.error.issues }, 400);
+    const body = z.object({ ok: z.boolean() }).safeParse(await jsonBody(c));
+    if (!body.success) return invalid(c, body.error);
     const result = id.success ? answerLearning(db, c.get("user").id, id.data, body.data.ok, now(), timeZone) : { status: "not_found" as const };
     if (result.status === "not_found") return c.json({ error: "not_found" }, 404);
     if (result.status === "not_queued") return c.json({ error: "not_queued" }, 409);
@@ -193,8 +194,8 @@ export function cardRoutes(db: Db, now: () => Date, timeZone: string) {
   // A new word went on screen as new in a session: it counts towards that session's new words.
   app.post("/:id/learning/met", async (c) => {
     const id = idParam.safeParse(c.req.param("id"));
-    const body = z.object({ session: z.string().regex(LOG_ID) }).safeParse(await c.req.json().catch(() => null));
-    if (!body.success) return c.json({ error: "invalid_request", issues: body.error.issues }, 400);
+    const body = z.object({ session: z.string().regex(LOG_ID) }).safeParse(await jsonBody(c));
+    if (!body.success) return invalid(c, body.error);
     if (!id.success || !markMet(db, c.get("user").id, id.data, body.data.session)) return c.json({ error: "not_found" }, 404);
     return c.json({ ok: true });
   });
@@ -202,8 +203,8 @@ export function cardRoutes(db: Db, now: () => Date, timeZone: string) {
   // Words just learned in "Learn" for a group enter reviews: tomorrow, or later today the ones missed on the way.
   // Cards already in reviews are left alone.
   app.post("/learned", async (c) => {
-    const body = learnedBody.safeParse(await c.req.json().catch(() => null));
-    if (!body.success) return c.json({ error: "invalid_request", issues: body.error.issues }, 400);
+    const body = learnedBody.safeParse(await jsonBody(c));
+    if (!body.success) return invalid(c, body.error);
     const ids = introduceLearned(db, c.get("user").id, body.data.cardIds, body.data.missed, now(), timeZone);
     return c.json({ introduced: ids });
   });

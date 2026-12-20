@@ -177,7 +177,7 @@ export const fsrsSettings = sqliteTable(
   "fsrs_settings",
   {
     userId: userId(),
-    mode: text("mode", { enum: ["meaning", "speech", "listening"] }).notNull(),
+    mode: text("mode", { enum: ["meaning", "speech", "listening", "grammar"] }).notNull(),
     desiredRetention: real("desired_retention").notNull().default(0.9),
     weights: text("weights", { mode: "json" }).$type<number[]>(),
     // Size of the history behind `weights`, and when the optimizer last ran (accepted or not).

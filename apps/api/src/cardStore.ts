@@ -119,7 +119,7 @@ export function createCards(db: Db, userId: number, inputs: NewCard[], source: C
           register: input.register ?? null,
           speakable: (input.speakable ?? isSpeakable(korean)) && isKoreanOnly(korean),
           source,
-          picture: libraryPictureFor(tx as unknown as Db, key),
+          picture: libraryPictureFor(tx, key),
           createdAt: now,
           updatedAt: now,
         })
@@ -294,14 +294,14 @@ export function updateCard(
         // A new word takes the library's picture for it, unless the card has its own or none.
         picture:
           key !== current.koreanKey && (!current.picture || current.picture.from === "library")
-            ? libraryPictureFor(tx as unknown as Db, key)
+            ? libraryPictureFor(tx, key)
             : current.picture,
         updatedAt: now,
       })
       .where(eq(cards.id, id))
       .returning()
       .get();
-    return { card: withSimilar(tx as unknown as Db, userId, [toCardDto(row)])[0]! };
+    return { card: withSimilar(tx, userId, [toCardDto(row)])[0]! };
   });
 }
 

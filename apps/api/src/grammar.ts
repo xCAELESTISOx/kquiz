@@ -5,7 +5,7 @@
 // dictionary form and how it ends — and the app builds the form by rule (@kquiz/korean), so a
 // review can use any sentence, and wrong options are real mistakes, not stored ones.
 import { ACTIVE_POINTS, LADDER_RECOGNIZE, LADDER_USE } from "@kquiz/contract";
-import { build, type Final, type Pos } from "@kquiz/korean";
+import { build, CONJ_CLASSES, POSES, type Final, type Pos } from "@kquiz/korean";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "./db/client.js";
@@ -20,12 +20,10 @@ export const MAX_SENTENCES = 20;
 export const MIN_SENTENCES = 4;
 export const MAX_POINTS_PER_CALL = 30;
 
-const GRAMMAR_MODE = "grammar" as unknown as ReviewMode;
-
 export const ladderSteps = (goal: "use" | "recognize") => (goal === "use" ? LADDER_USE : LADDER_RECOGNIZE);
 
-const POS = ["verb", "adjective", "copula", "noun"] as const;
-const CLASSES = ["regular", "b", "b-o", "d", "s", "h", "reu", "reo", "u", "l", "eu", "ha"] as const;
+const POS = POSES;
+const CLASSES = CONJ_CLASSES;
 
 const finalSchema = z
   .object({
@@ -397,7 +395,7 @@ const ratingFor = (outcome: GrammarAnswer["outcome"]): RatingName => (outcome ==
  * reviews, or along its schedule. Answers already recorded (same id) are skipped.
  */
 export function applyAnswers(db: Db, userId: number, answers: GrammarAnswer[]): { applied: number } {
-  const scheduler = schedulerFor(getFsrsSetup(db, userId, GRAMMAR_MODE));
+  const scheduler = schedulerFor(getFsrsSetup(db, userId, "grammar"));
   let applied = 0;
   db.transaction((tx) => {
     for (const a of [...answers].sort((x, y) => x.answeredAt.getTime() - y.answeredAt.getTime())) {

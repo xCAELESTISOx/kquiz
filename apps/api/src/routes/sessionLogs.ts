@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { AuthVariables } from "../auth/sessions.js";
 import type { Db } from "../db/client.js";
 import { LOG_ID, saveSessionLog, sessionLogSchema } from "../sessionLogs.js";
+import { invalid, jsonBody } from "../http.js";
 
 /**
  * PUT /api/session-logs/:id: the app keeps a log of each session here for Claude to read (MCP
@@ -13,8 +14,8 @@ export function sessionLogRoutes(db: Db, now: () => Date) {
   app.put("/:id", async (c) => {
     const id = c.req.param("id");
     if (!LOG_ID.test(id)) return c.json({ error: "invalid_id" }, 400);
-    const log = sessionLogSchema.safeParse(await c.req.json().catch(() => null));
-    if (!log.success) return c.json({ error: "invalid_request", issues: log.error.issues }, 400);
+    const log = sessionLogSchema.safeParse(await jsonBody(c));
+    if (!log.success) return invalid(c, log.error);
     const saved = saveSessionLog(db, c.get("user").id, id, log.data, now());
     if (saved.status === "not_yours") return c.json({ error: "conflict" }, 409);
     // The part sent starts past what is kept: the app sends again from `tasks` and `events`.

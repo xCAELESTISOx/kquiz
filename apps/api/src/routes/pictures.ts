@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { AuthVariables } from "../auth/sessions.js";
 import type { Db } from "../db/client.js";
 import { getPicture, importLibrary, libraryEntrySchema, librarySize } from "../pictures.js";
+import { invalid, jsonBody } from "../http.js";
 
 /** Entries per import request: a batch stays under the 1 MB body limit. */
 export const MAX_IMPORT_BATCH = 50;
@@ -31,8 +32,8 @@ export function pictureRoutes(db: Db, now: () => Date) {
   // A picture pack goes in a batch at a time (the app reads the pack and sends it in pieces).
   app.post("/library", async (c) => {
     if (c.get("user").role !== "owner") return c.json({ error: "forbidden" }, 403);
-    const body = importSchema.safeParse(await c.req.json().catch(() => null));
-    if (!body.success) return c.json({ error: "invalid_request", issues: body.error.issues }, 400);
+    const body = importSchema.safeParse(await jsonBody(c));
+    if (!body.success) return invalid(c, body.error);
     return c.json(await importLibrary(db, body.data.entries, now()));
   });
 
