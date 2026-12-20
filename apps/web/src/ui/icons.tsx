@@ -109,12 +109,6 @@ export const DownloadIcon = () => (
   </Icon>
 );
 
-export const MinusIcon = () => (
-  <Icon>
-    <path d="M5 12h14" />
-  </Icon>
-);
-
 export const ChartIcon = () => (
   <Icon>
     <path d="M5 20V12M10 20V5M15 20v-9M20 20V8" />

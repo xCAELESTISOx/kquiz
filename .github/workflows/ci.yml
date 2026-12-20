@@ -19,6 +19,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
+      # Unused files, exports and dependencies (knip.json).
+      - run: pnpm knip
       - run: pnpm test
       - run: pnpm build
 

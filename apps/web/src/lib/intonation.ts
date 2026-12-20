@@ -6,7 +6,6 @@
 export const RATE = 8000;
 const FRAME = 256; // 32 ms
 const HOP = 80; // 10 ms
-export const FRAME_SECONDS = HOP / RATE;
 const MIN_HZ = 70;
 const MAX_HZ = 500;
 const YIN_THRESHOLD = 0.3;

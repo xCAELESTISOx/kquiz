@@ -9,6 +9,7 @@
     "dev": "pnpm --filter \"./packages/*\" build && pnpm -r --parallel dev",
     "build": "pnpm -r build",
     "typecheck": "pnpm --filter \"./packages/*\" build && pnpm -r typecheck",
-    "test": "pnpm --filter \"./packages/*\" build && pnpm -r test"
+    "test": "pnpm --filter \"./packages/*\" build && pnpm -r test",
+    "knip": "pnpm dlx knip@5.88.1 --no-progress"
   }
 }
