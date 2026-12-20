@@ -411,7 +411,6 @@ export const api = {
     return res;
   },
 
-  /** Takes a queued card into reviews now, outside the daily allowance. */
   /** The new words for a session: due for their check, then being learned (filled up from the pool). */
   /** `session`: the asking session's log id; `newLeft` is how many words it may meet as new, after the session before it. */
   learning: (session?: string) =>

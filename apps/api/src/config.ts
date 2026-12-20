@@ -25,6 +25,13 @@ const envSchema = z.object({
       }
     }, "unknown time zone"),
   NODE_ENV: z.enum(["development", "production", "test"]).default("development"),
+  // Comma-separated redirect URIs MCP clients may use besides the built-in ones.
+  MCP_REDIRECT_URIS: z.string().optional(),
+  // "0" refuses loopback redirects (local clients such as Claude Code, Codex).
+  MCP_ALLOW_LOOPBACK: z.string().optional(),
+  PORT: z.coerce.number().int().min(1).max(65535).default(8787),
+  // Bound to localhost by default: only Caddy on the same host may reach the API.
+  HOST: z.string().default("127.0.0.1"),
 });
 
 export type Config = {
@@ -39,6 +46,10 @@ export type Config = {
   // Secure cookies need HTTPS; off only for local http development.
   secureCookies: boolean;
   production: boolean;
+  mcpRedirectUris: string[] | undefined;
+  mcpAllowLoopback: boolean;
+  port: number;
+  host: string;
 };
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
@@ -58,5 +69,9 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     timeZone: parsed.TIME_ZONE,
     secureCookies: origin.protocol === "https:",
     production,
+    mcpRedirectUris: parsed.MCP_REDIRECT_URIS?.split(",").map((uri) => uri.trim()),
+    mcpAllowLoopback: parsed.MCP_ALLOW_LOOPBACK !== "0",
+    port: parsed.PORT,
+    host: parsed.HOST,
   };
 }

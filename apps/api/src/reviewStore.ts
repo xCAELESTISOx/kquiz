@@ -4,7 +4,9 @@ import { cardConditions, toCardDto, type CardDto, type CardQuery } from "./cardS
 import type { Db } from "./db/client.js";
 import { cardAudio, cards, reviewLog, reviewStates } from "./db/schema.js";
 import { introduce, newCards, type NewCards } from "./newCards.js";
-import { startOfDay } from "./time.js";
+import { dayGrid, startOfDay } from "./time.js";
+import { reviewActivity, reviewStreak, type Streak } from "./activity.js";
+import { leechCount } from "./leeches.js";
 import { getFsrsSetup, schedulerFor } from "./fsrs.js";
 import { applyRating, fromStateRow, toStateRow, type RatingName, type ReviewMode } from "./review.js";
 import { withSimilar } from "./similar.js";
@@ -256,7 +258,16 @@ export type Stats = {
   learned: number;
   learnedToday: number;
   newCards: NewCards;
+  /** Days in a row with reviews, the same count as on Statistics (activity.ts). */
+  streak: Streak;
+  /** Reviews per day, the last TODAY_ACTIVITY_DAYS days ending today. */
+  activity: { day: string; reviews: number }[];
+  /** Cards that count as hard (leeches.ts). */
+  leechCount: number;
 };
+
+/** Days of reviews Today draws as bars. */
+export const TODAY_ACTIVITY_DAYS = 14;
 
 /** `timeZone` sets where "today" starts for reviewedToday and which day each lesson is. */
 export function getStats(db: Db, userId: number, now = new Date(), timeZone = "UTC"): Stats {
@@ -299,5 +310,17 @@ export function getStats(db: Db, userId: number, now = new Date(), timeZone = "U
       .from(cards)
       .where(and(introduced, eq(cards.introduction, "learned"), sql`${cards.introducedAt} >= ${dayStart.getTime()}`))
       .get()?.n ?? 0;
-  return { cards: total, due, dueWords, reviewedToday, learned, learnedToday, newCards: newCards(db, userId, now) };
+  const grid = dayGrid(now, timeZone);
+  return {
+    cards: total,
+    due,
+    dueWords,
+    reviewedToday,
+    learned,
+    learnedToday,
+    newCards: newCards(db, userId, now),
+    streak: reviewStreak(db, userId, grid),
+    activity: reviewActivity(db, userId, grid, TODAY_ACTIVITY_DAYS),
+    leechCount: leechCount(db, userId),
+  };
 }

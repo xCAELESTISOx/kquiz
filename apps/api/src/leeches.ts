@@ -19,10 +19,10 @@ export type Leech = {
  * Cards forgotten again and again. Several "again" on one day are one forgetting, so relearning steps
  * don't add up. Editing a card gives it a fresh start: only forgetting after its last change counts.
  */
-export function findLeeches(db: Db, userId: number, limit = 50): Leech[] {
+function forgottenRows(db: Db, userId: number) {
   const day = sql<number>`cast(${reviewLog.reviewedAt} / 86400000 as integer)`;
   const forgotten = sql<number>`count(distinct ${day})`;
-  const rows = db
+  return db
     .select({
       cardId: reviewLog.cardId,
       mode: reviewLog.mode,
@@ -44,6 +44,16 @@ export function findLeeches(db: Db, userId: number, limit = 50): Leech[] {
     .groupBy(reviewLog.cardId, reviewLog.mode)
     .having(sql`${forgotten} >= ${LEECH_THRESHOLD}`)
     .all();
+}
+
+/** How many cards count as hard, for the button on Today, without loading them. */
+export function leechCount(db: Db, userId: number): number {
+  return new Set(forgottenRows(db, userId).map((row) => row.cardId)).size;
+}
+
+/** The hard cards themselves, the worst first. */
+export function findLeeches(db: Db, userId: number, limit = 50): Leech[] {
+  const rows = forgottenRows(db, userId);
   if (rows.length === 0) return [];
 
   const byCard = new Map<number, { forgotten: Partial<Record<ReviewMode, number>>; last: number }>();

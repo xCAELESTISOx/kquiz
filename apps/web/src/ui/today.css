@@ -237,39 +237,6 @@
   gap: 20px;
 }
 
-.session-facts {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: 1fr;
-  width: 100%;
-  margin: 0;
-  padding: 16px 0;
-  border-block: 1px solid var(--border);
-  animation: answer-in var(--dur-3) var(--ease-out) 120ms backwards;
-}
-
-.session-facts div {
-  display: flex;
-  flex-direction: column-reverse;
-  gap: 4px;
-}
-
-.session-facts div + div {
-  border-left: 1px solid var(--border);
-}
-
-.session-facts dt {
-  color: var(--text-muted);
-  font-size: var(--fs-xs);
-}
-
-.session-facts dd {
-  margin: 0;
-  font-size: var(--fs-2xl);
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
-
 .session-done-actions {
   display: grid;
   gap: 12px;

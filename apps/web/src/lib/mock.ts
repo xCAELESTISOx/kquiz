@@ -582,7 +582,14 @@ export class MockApi {
         fresh: this.room(),
         pool: this.state.cards.filter((c) => c.queued && !c.suspended && !this.state.learn?.[c.id]).length,
       },
+      ...this.todayActivity(),
     };
+  }
+
+  /** The streak and two weeks of activity, from the same made-up history as statsOverview. */
+  private todayActivity(): Pick<Stats, "streak" | "activity" | "leechCount"> {
+    const { streak, activity } = this.statsOverview();
+    return { streak, activity: activity.slice(-14), leechCount: 0 };
   }
 
   /** Made-up but plausible history, deterministic, so the statistics screen can be designed. */

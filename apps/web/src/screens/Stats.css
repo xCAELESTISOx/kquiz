@@ -299,48 +299,6 @@
 
 /* ---------- Forecast: today (known) vs. the days ahead (FSRS forecast) ---------- */
 
-.forecast-summary {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-}
-
-.forecast-tile {
-  display: grid;
-  gap: 2px;
-  padding: 12px 12px 11px;
-  border-radius: 14px;
-  background: var(--bg);
-  border: 1px solid var(--border);
-}
-
-.forecast-tile[data-kind="ahead"] {
-  border-style: dashed;
-  border-color: var(--border-strong);
-}
-
-.forecast-tile-value {
-  font-size: var(--fs-2xl);
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  line-height: 1.05;
-  font-variant-numeric: tabular-nums;
-}
-
-.forecast-tile[data-kind="now"] .forecast-tile-value {
-  color: var(--accent-hi);
-}
-
-.forecast-tile-label {
-  font-size: var(--fs-sm);
-  font-weight: 600;
-}
-
-.forecast-tile-hint {
-  color: var(--text-faint);
-  font-size: var(--fs-xs);
-}
-
 .readout-modes {
   color: var(--text-faint);
   font-size: var(--fs-xs);
