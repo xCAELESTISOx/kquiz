@@ -250,13 +250,6 @@ describe("new words", () => {
     await t.request(`/cards/${json.card.id}`, { method: "PATCH", body: { suspended: false } });
     expect((await t.request("/reviews/queue?mode=meaning")).json.items).toHaveLength(1);
   });
-
-  it("validates settings", async () => {
-    const t = await signedIn();
-    expect((await t.request("/settings")).json).toEqual({ newPerDay: 15 });
-    expect((await t.request("/settings", { method: "PATCH", body: { newPerDay: -1 } })).status).toBe(400);
-    expect((await t.request("/settings", { method: "PATCH", body: { newPerDay: 20 } })).json).toEqual({ newPerDay: 20 });
-  });
 });
 
 describe("cards summary and export", () => {
@@ -281,15 +274,15 @@ describe("cards summary and export", () => {
     await t.request("/reviews", { body: { reviews: [review] } });
     const res = await t.request("/export");
     expect(res.headers.get("content-disposition")).toBe('attachment; filename="kquiz-2026-10-19.json"');
-    expect(res.json).toMatchObject({ app: "kquiz", version: 1, settings: { newPerDay: 15 }, attempts: [] });
+    expect(res.json).toMatchObject({ app: "kquiz", version: 1, attempts: [] });
+    expect(res.json).not.toHaveProperty("settings");
     expect(res.json.cards).toHaveLength(1);
     expect(res.json.cards[0].reviewStates.map((s: any) => s.mode).sort()).toEqual(["listening", "meaning", "speech"]);
     expect(res.json.reviewLog).toHaveLength(1);
   });
 
-  it("requires a session for settings and export", async () => {
+  it("requires a session for export", async () => {
     const t = testApp();
     expect((await t.request("/export")).status).toBe(401);
-    expect((await t.request("/settings")).status).toBe(401);
   });
 });

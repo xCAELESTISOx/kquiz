@@ -15,7 +15,6 @@ import { practiceRoutes } from "./routes/practice.js";
 import { reviewRoutes } from "./routes/reviews.js";
 import { scoreRoutes } from "./routes/score.js";
 import { statsRoutes } from "./routes/stats.js";
-import { settingsRoutes } from "./routes/settings.js";
 import { sessionLogRoutes } from "./routes/sessionLogs.js";
 import { userRoutes } from "./routes/users.js";
 import { httpScorer, type Scorer } from "./scorer.js";
@@ -55,7 +54,6 @@ export function createApp({ db, config, setupCode, webauthn, scorer, now = () =>
   app.use("/reviews/*", requireSession(db, config.secureCookies, now));
   app.use("/score", requireSession(db, config.secureCookies, now));
   app.use("/stats", requireSession(db, config.secureCookies, now));
-  app.use("/settings", requireSession(db, config.secureCookies, now));
   app.use("/export", requireSession(db, config.secureCookies, now));
   app.use("/practice/*", requireSession(db, config.secureCookies, now));
   app.use("/users/*", requireSession(db, config.secureCookies, now));
@@ -65,7 +63,6 @@ export function createApp({ db, config, setupCode, webauthn, scorer, now = () =>
   app.use("/pictures/*", requireSession(db, config.secureCookies, now));
   app.route("/cards", cardRoutes(db, now, config.timeZone));
   app.route("/reviews", reviewRoutes(db, now, config.timeZone));
-  app.route("/settings", settingsRoutes(db));
   app.route("/export", exportRoutes(db, now));
   app.route("/stats", statsRoutes(db, now, config.timeZone));
   app.route("/practice", practiceRoutes(db, now));

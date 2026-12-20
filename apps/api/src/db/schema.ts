@@ -109,7 +109,8 @@ export const similarWords = sqliteTable(
   (t) => [primaryKey({ columns: [t.cardId, t.otherId] }), index("similar_words_other").on(t.otherId)],
 );
 
-// Each user's settings as key → JSON value (settings.ts).
+// Each user's settings as key → JSON value. Nothing reads or writes it since the daily new-card
+// allowance (newPerDay) went; kept so old databases need no migration.
 export const settings = sqliteTable(
   "settings",
   {

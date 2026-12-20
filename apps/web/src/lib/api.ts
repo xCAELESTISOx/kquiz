@@ -30,7 +30,6 @@ import type {
   ReviewMode,
   ReviewResult,
   ScoreResult,
-  Settings,
   Stats,
   StatsOverview,
   WordScore,
@@ -238,7 +237,6 @@ export const remembered = {
       }
     return undefined;
   },
-  settings: () => lastAnswer<Settings>("/settings"),
   stats: () => lastAnswer<Stats>("/reviews/stats"),
   statsOverview: () => lastAnswer<StatsOverview>(statsOverviewPath()),
   leeches: () => lastAnswer<{ items: Leech[] }>("/reviews/leeches"),
@@ -439,11 +437,6 @@ export const api = {
     rememberCard(id, res.card);
     return res;
   },
-
-  settings: () => request<Settings>("GET", "/settings", { remember: true, fallback: (m) => m.settings() }),
-
-  updateSettings: (patch: Partial<Settings>) =>
-    request<Settings>("PATCH", "/settings", { body: patch, fallback: (m) => m.updateSettings(patch) }),
 
   /** A JSON file with every card, its schedule and the review history; opened as a download. */
   exportUrl: "/api/export",

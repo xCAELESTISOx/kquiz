@@ -49,7 +49,6 @@ describe("reviewing a chosen group", () => {
 
   it("takes queued cards of the group into reviews", async () => {
     const t = await signedIn();
-    await t.request("/settings", { method: "PATCH", body: { newPerDay: 0 } });
     createCards(t.db, OWNER_ID, [{ korean: "고양이", meaning: "кошка", tags: ["животные"], examples: [] }, { korean: "개", meaning: "собака", tags: [], examples: [] }], "claude", t.clock.now);
     const res = await group(t, { mode: "meaning", tag: "животные" });
     expect(res.json.items.map((i: any) => i.card.korean)).toEqual(["고양이"]);
