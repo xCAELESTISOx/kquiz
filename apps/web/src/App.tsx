@@ -3,7 +3,6 @@ import { flushPendingReviews, releaseHeldReview } from "./lib/api";
 import { useLocation } from "./lib/router";
 import { hideSplash } from "./lib/splash";
 import { AddScreen } from "./screens/Add";
-import { LearnScreen } from "./screens/Learn";
 import { CardScreen } from "./screens/Card";
 import { CardsScreen } from "./screens/Cards";
 import { ReviewScreen } from "./screens/Review";
@@ -50,8 +49,13 @@ export function App() {
   const groupKey = group && JSON.stringify(group);
   if (route === "review") return <ReviewScreen key={`meaning${groupKey}`} mode="meaning" group={group} />;
   if (route === "listen") return <ReviewScreen key={`listening${groupKey}`} mode="listening" group={group} />;
+  // "Learn" on a card or a group: a session on those words alone, as "Learn" on Today is on the pool.
   if (route === "learn")
-    return param ? <LearnScreen key={param} id={Number(param)} /> : <LearnScreen key={`group${groupKey}`} group={group} />;
+    return param ? (
+      <ReviewScreen key={`learn${param}`} mode="mixed" all session focus={{ card: Number(param) }} />
+    ) : (
+      <ReviewScreen key={`learn${groupKey}`} mode="mixed" all session focus={{ group: group ?? {} }} />
+    );
   // "Learn" on Today: new words and reviews together, a stretch of answers at a time.
   if (route === "session") return <ReviewScreen key="session" mode="mixed" all session />;
   if (route === "grammar") return <Lazy><GrammarScreen /></Lazy>;

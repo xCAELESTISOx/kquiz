@@ -13,7 +13,7 @@ import { applyReviews, dueQueue, getStats, groupQueue } from "../reviewStore.js"
 import { wordScores } from "../wordScore.js";
 import { wordSkills } from "../taskStats.js";
 import { EXTRA_LIMIT, extraPractice } from "../extraPractice.js";
-import { invalid, jsonBody } from "../http.js";
+import { invalid, jsonBody, idList } from "../http.js";
 
 export const MAX_REVIEWS_PER_REQUEST = 200;
 
@@ -85,16 +85,14 @@ export function reviewRoutes(db: Db, now: () => Date, timeZone: string) {
     return c.json({ scores: wordScores(db, c.get("user").id, now(), query.data.cardIds) });
   });
 
-  // Learned words to go on with when a "Learn" session runs out before its goal (extraPractice.ts).
+  // Learned words to go on with when a "Learn" session runs out before its goal (extraPractice.ts);
+  // `only`: these words alone, for a session on some words.
   app.get("/extra", (c) => {
     const query = z
       .object({
         limit: z.coerce.number().int().min(1).max(EXTRA_LIMIT).optional(),
-        exclude: z
-          .string()
-          .regex(/^(\d+(,\d+){0,199})?$/)
-          .transform((s) => (s ? s.split(",").map(Number) : []))
-          .optional(),
+        exclude: idList.optional(),
+        only: idList.optional(),
       })
       .safeParse(c.req.query());
     if (!query.success) return invalid(c, query.error);

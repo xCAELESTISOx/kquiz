@@ -8,6 +8,7 @@ import type { LongPress } from "./SessionId";
  */
 export function QueueHeader({
   closeLabel,
+  closeHref = "#/",
   progress,
   count,
   now,
@@ -18,6 +19,8 @@ export function QueueHeader({
   children,
 }: {
   closeLabel: string;
+  /** Where the way out goes: Today, unless the queue was opened elsewhere. */
+  closeHref?: string;
   /** 0 to 1. */
   progress: number;
   count: ReactNode;
@@ -38,7 +41,7 @@ export function QueueHeader({
   );
   return (
     <header className="review-top">
-      <a className="icon-button" href="#/" aria-label={closeLabel}>
+      <a className="icon-button" href={closeHref} aria-label={closeLabel}>
         <CloseIcon />
       </a>
       {press ? (

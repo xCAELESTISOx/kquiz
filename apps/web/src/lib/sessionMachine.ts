@@ -70,6 +70,8 @@ export interface Machine {
   /** Words met for the first time in this session, and how many may be (NEW_PER_SESSION less what the session before met). */
   metNew: number;
   newCap?: number;
+  /** New words the server had ready that wait for the next session, as this one may meet no more. */
+  held: number;
   /** The tasks missed in this stretch, and, once going over them, the ones not yet right. */
   mistakes: QueueItem[];
   fixes?: QueueItem[];
@@ -98,6 +100,7 @@ export function initial(session: boolean): Machine {
     seen: new Set(),
     spare: [],
     metNew: 0,
+    held: 0,
     mistakes: [],
     answering: 0,
     deaf: false,
@@ -158,6 +161,8 @@ export interface RoundStart {
   extras: QueueItem[];
   fresh: QueueItem[];
   newCap: number;
+  /** New words left for the next session by the cap. */
+  held: number;
 }
 
 /**
@@ -173,7 +178,8 @@ export function startRound(m: Machine, input: RoundInput): RoundStart {
   const newCap = m.newCap ?? Math.min(NEW_PER_SESSION, input.learning.newLeft ?? NEW_PER_SESSION);
   // A new word's step asked already in this session waits for the next one, as when the server sends it mid-round.
   const fresh = m.session ? unseen(firstTasks(input.learning.items, input.hear && !m.deaf, newCap - m.metNew), m.seen) : [];
-  return { all, extras, fresh, newCap };
+  const unmet = m.session ? input.learning.items.filter((i) => i.step === 0 && !i.met).length : 0;
+  return { all, extras, fresh, newCap, held: Math.max(0, unmet - Math.max(0, newCap - m.metNew)) };
 }
 
 /** How the round's reviews may be asked here. */
@@ -194,6 +200,7 @@ export interface Round {
   newCap: number;
   /** Words met as new in it. */
   met: number;
+  held: number;
 }
 
 /**
@@ -217,7 +224,7 @@ export function planRound(m: Machine, start: RoundStart, can: RoundWays): Round 
   const { queue, spare } = m.session
     ? topUp(planned, start.extras.filter((i) => ways.has(i)), m.answered, m.goal, m.seen)
     : { queue: planned, spare: [] };
-  return { queue, spare, ways, newCap: start.newCap, met: start.fresh.filter((i) => i.learn?.kind === "intro").length };
+  return { queue, spare, ways, newCap: start.newCap, held: start.held, met: start.fresh.filter((i) => i.learn?.kind === "intro").length };
 }
 
 /** The phrases of a round, built from blocks: their blocks are fetched before it starts. */
@@ -285,6 +292,7 @@ function apply(m: Machine, e: Event): Machine {
         total: e.round.queue.length,
         spare: e.round.spare,
         newCap: e.round.newCap,
+        held: e.round.held,
         metNew: m.metNew + e.round.met,
         asked: {
           quiet: new Set([...e.round.queue, ...e.round.spare].filter((i) => e.round.ways.get(i) === "choice")),

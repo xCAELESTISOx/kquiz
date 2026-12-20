@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { api, remembered } from "../lib/api";
-import { GROUP_SIZE } from "../lib/learn";
 import { cardsCount, cardsWord, phrasesWord } from "../lib/plural";
 import { groupHash } from "../lib/router";
 import type { Card, CardFilter, CardSummary, GroupFilter, Stats, WordScore } from "../lib/types";
@@ -264,9 +263,10 @@ function RootBanner({ root, cards, filter }: { root: string; cards: Card[] | und
 }
 
 /**
- * Just what the list shows: a search, a tag, the queue. "Learn" takes it step by step, GROUP_SIZE
- * words at a time, without touching the schedule (Learn.tsx). "Review" reviews all of it, due or
- * not, in every way at once and in random order; those ratings go into the usual schedule.
+ * Just what the list shows: a search, a tag, the queue. "Learn" runs a session on these words alone,
+ * like "Learn" on Today: the new ones learned two at a time, the learned ones practised off the
+ * schedule. "Review" reviews all of it, due or not, in every way at once and in random order; those
+ * ratings go into the usual schedule.
  */
 /** 1 card, 5 cards; 1 phrase, 5 phrases. */
 function groupWord(n: number, phrases: boolean): string {
@@ -295,7 +295,7 @@ function GroupBar({ group, cards, more }: { group: GroupFilter; cards: Card[]; m
         </a>
       </div>
       <p className="muted small">
-        {more || active.length > GROUP_SIZE ? `Learn: ${GROUP_SIZE} at a time, no grades. ` : "Learn: step by step, no grades. "}
+        Learn: new words two at a time, learned ones practised without grades.{" "}
         Review: every mode mixed{queued ? ", new words enter reviews at once, without learning." : "."}
       </p>
     </section>
