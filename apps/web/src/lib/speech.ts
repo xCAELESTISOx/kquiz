@@ -1,14 +1,18 @@
-import { resume, shortClip } from "./audioSession";
+import { shortClip } from "./audioSession";
 import { whenVisible } from "./resume";
 
 // Reference audio: the server's recording of the card (Supertonic, apps/api/src/cardAudio.ts).
 // The system ko-KR voice speaks only when the server really has no recording (404), never because
 // a load was slow, cut off or interrupted: those are retried. Listening may ask for the word in
 // another voice (lib/voices.ts); without that recording yet, the default one plays.
+//
+// All of it plays through one <audio> element. iOS gives every media element with a source its own
+// player, and an element dropped from here keeps it until a garbage collection that may not come for
+// minutes: one element per card made the app slower and slower over a long session (bugs.md).
+// One element also keeps the permission the first tap gave it, so a retry after a load still plays.
 type SpeechCard = { id: number; korean: string; voice?: string };
 type ClipState = "loading" | "ready" | "missing" | "broken";
 type Clip = {
-  audio: HTMLAudioElement;
   korean: string;
   state: ClipState;
   /** When the server last said it has no recording, to ask again a little later. */
@@ -24,8 +28,10 @@ export function canSpeak(): boolean {
   return hasAudio() || hasSystemVoice();
 }
 
-// Recent cards only; each clip is a few dozen KB.
+// Recent cards only, as MP3s in memory; each is a few dozen KB.
 const MAX_CLIPS = 20;
+let player: HTMLAudioElement | undefined;
+const sharedPlayer = () => (player ??= shortClip(new Audio()));
 const clips = new Map<string, Clip>();
 const clipKey = (card: SpeechCard) => `${card.id}:${card.voice ?? ""}`;
 // A new card's recording is made within seconds (the worker runs every 10 s), so a 404 is asked again.
@@ -102,21 +108,26 @@ export async function loadAudio(card: SpeechCard, delays: readonly number[] = RE
   }
 }
 
-/** Drops the card's audio for its earlier Korean, in every voice, and the oldest clips past MAX_CACHED. */
+// Listing the whole cache makes a Request object for each of its up to 1500 clips: on an iPhone that
+// was done for every new clip, several times a task. The full trim runs once per launch instead.
+let trimmed = false;
+
+/** Drops the card's audio for its earlier Korean, in every voice, and once per launch the oldest clips past MAX_CACHED. */
 async function pruneAudioCache(cache: Cache, card: SpeechCard) {
   try {
+    const mine = await cache.keys(new URL(baseUrl(card.id), location.origin).href, { ignoreSearch: true });
+    const stale = mine.filter((k) => new URL(k.url).searchParams.get("k") !== card.korean);
+    await Promise.all(stale.map((k) => cache.delete(k)));
+    if (trimmed) return;
+    trimmed = true;
     const keys = await cache.keys();
-    const prefix = new URL(`${baseUrl(card.id)}?`, location.origin).href;
-    const stale = keys.filter((k) => k.url.startsWith(prefix) && new URL(k.url).searchParams.get("k") !== card.korean);
-    const rest = keys.filter((k) => !stale.includes(k));
-    const old = rest.slice(0, Math.max(rest.length - MAX_CACHED, 0));
-    await Promise.all([...stale, ...old].map((k) => cache.delete(k)));
+    await Promise.all(keys.slice(0, Math.max(keys.length - MAX_CACHED, 0)).map((k) => cache.delete(k)));
   } catch {
     // Only housekeeping.
   }
 }
 
-/** (Re)loads the clip's MP3 into its own element, which keeps the permission a tap gave it on iOS. */
+/** (Re)loads the clip's MP3 into memory, ready to play at once. */
 function fill(clip: Clip, card: SpeechCard): Promise<void> {
   clip.state = "loading";
   clip.loaded = loadAudio(card).then((result) => {
@@ -128,9 +139,6 @@ function fill(clip: Clip, card: SpeechCard): Promise<void> {
     } else {
       if (clip.objectUrl) URL.revokeObjectURL(clip.objectUrl);
       clip.objectUrl = URL.createObjectURL(result);
-      // A tap before the load finished has already pointed the clip at the server.
-      if (!clip.audio.getAttribute("src") || clip.audio.error) clip.audio.src = clip.objectUrl;
-      clip.audio.dataset.src = clip.objectUrl;
       clip.state = "ready";
     }
   });
@@ -149,9 +157,7 @@ function clipFor(card: SpeechCard): Clip {
     clips.set(key, cached);
     return cached;
   }
-  const audio = shortClip(new Audio());
-  audio.preload = "auto";
-  const clip: Clip = { audio, korean: card.korean, state: "loading", missingAt: 0, loaded: Promise.resolve() };
+  const clip: Clip = { korean: card.korean, state: "loading", missingAt: 0, loaded: Promise.resolve() };
   void fill(clip, card);
   if (cached?.objectUrl) URL.revokeObjectURL(cached.objectUrl);
   clips.delete(key);
@@ -194,7 +200,6 @@ const harmless = (e: unknown) => e instanceof DOMException && (e.name === "Abort
 export function speak(card: SpeechCard): void {
   const turn = ++latest;
   if (hasSystemVoice()) speechSynthesis.cancel();
-  for (const other of clips.values()) other.audio.pause();
   const clip = hasAudio() ? clipFor(card) : undefined;
   const fallback = (): void => {
     if (turn !== latest) return;
@@ -202,14 +207,15 @@ export function speak(card: SpeechCard): void {
     else speakWithSystemVoice(card.korean);
   };
   if (!clip) return fallback();
+  const audio = sharedPlayer();
+  audio.pause();
   // Known to be absent, and asked recently: the other voice, or the phone's.
   if (clip.state === "missing") return fallback();
   const start = () => {
-    resume(clip.audio);
     // Still loading: stream it from the server, inside the tap.
-    if (!clip.audio.getAttribute("src") || clip.audio.error) clip.audio.src = clip.objectUrl ?? audioUrl(card);
-    clip.audio.currentTime = 0;
-    return clip.audio.play();
+    audio.src = clip.objectUrl ?? audioUrl(card);
+    audio.currentTime = 0;
+    return audio.play();
   };
   start().catch(async (e: unknown) => {
     if (harmless(e) || turn !== latest) return;
@@ -217,7 +223,6 @@ export function speak(card: SpeechCard): void {
     await (clip.state === "loading" ? clip.loaded : fill(clip, card));
     if (turn !== latest) return;
     if (clip.state === "ready") {
-      clip.audio.src = clip.objectUrl!;
       start().catch((again: unknown) => {
         if (!harmless(again)) fallback();
       });
