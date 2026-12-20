@@ -1,10 +1,11 @@
+import { koreanKey } from "@kquiz/korean";
 import type { Card, RatingName, SimilarWord } from "./types";
 
 // Similar words (휴지통 / 쓰레기통): when the translation is shown and the Korean asked for, answering with
 // the linked word is a known confusion, not a blank. The app says which word that was and asks for
 // the other one; the answer then still counts, a little lower (hard), since it needed the nudge.
 
-const key = (text: string) => text.normalize("NFC").replace(/[\s.,!?~…'"·-]/g, "");
+const key = koreanKey;
 
 /** The card's similar word that was answered instead of it, if that is what happened. */
 export function similarAnswer(card: Card, answer: string): SimilarWord | undefined {

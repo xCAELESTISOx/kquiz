@@ -1,3 +1,4 @@
+import { shuffled } from "@kquiz/korean";
 import type { RatingName } from "./types";
 
 /** The options stay hidden this long, so the word is recalled before it can be recognised. */
@@ -12,14 +13,7 @@ export function fairRandom(): number {
   return Math.random();
 }
 
-export function shuffled<T>(items: T[], random = Math.random): T[] {
-  const out = [...items];
-  for (let i = out.length - 1; i > 0; i--) {
-    const j = Math.floor(random() * (i + 1));
-    [out[i], out[j]] = [out[j]!, out[i]!];
-  }
-  return out;
-}
+export { shuffled };
 
 /**
  * Where the right answer goes, dealt from a shuffled bag of the places: over every few tasks it
