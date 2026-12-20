@@ -1,3 +1,4 @@
+import { SKILLS, type Skill } from "@kquiz/contract";
 import { and, desc, eq, gt, gte, inArray, isNull, ne, sql } from "drizzle-orm";
 import type { Db } from "./db/client.js";
 import { cards, sessionLogs, taskAnswers } from "./db/schema.js";
@@ -27,8 +28,7 @@ export const SKILL_OF: Record<string, Skill> = {
   aloud: "speak",
   listen: "listen",
 };
-export const SKILLS = ["recall", "choose", "build", "write", "dictation", "speak", "listen"] as const;
-export type Skill = (typeof SKILLS)[number];
+export { SKILLS, type Skill };
 
 type Tally = { answers: number; missed: number };
 

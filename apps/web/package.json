@@ -10,6 +10,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@kquiz/contract": "workspace:*",
     "@kquiz/korean": "workspace:*",
     "@simplewebauthn/browser": "^13.3.0",
     "fflate": "^0.8.3",

@@ -3,6 +3,7 @@
 // picked out by ear, written from the translation (typed once a session: see taskKey). Right after meeting a word come quick tasks on it
 // (afterIntro), so it is used while still fresh. A word up the ladder waits a few hours and is
 // then checked once more from its translation. Reviews due in any mode fill the rest.
+import { NEW_PER_SESSION } from "@kquiz/contract";
 import type { Card, ChoiceOption, LearningItem, QueueItem } from "./types";
 import { placeAfter, type TaskKind } from "./variety";
 
@@ -123,7 +124,7 @@ export function withoutListening(queue: readonly QueueItem[]): QueueItem[] {
 export const byEar = (item: QueueItem): boolean => item.learn ? item.learn.kind === "dictation" : item.mode === "listening";
 
 /** At most this many words are met for the first time in any two sessions in a row, "Another round" included (the server says what is left after the last one). */
-export const NEW_PER_SESSION = 2;
+export { NEW_PER_SESSION };
 
 /**
  * Where a session starts each new word: met first if it was never answered on its ladder, else on

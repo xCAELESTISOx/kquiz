@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { buildTiles, checkTyped, chooseOptions, formationRows, planSession, pointsToStart, sentenceText, understandOptions, whyWrong, type GrammarPoint } from "./grammar";
+import { LADDER_RECOGNIZE, LADDER_USE } from "@kquiz/contract";
+import { buildTiles, checkTyped, chooseOptions, formationRows, LADDER, planSession, pointsToStart, sentenceText, understandOptions, whyWrong, type GrammarPoint } from "./grammar";
 import { sampleGrammar } from "./grammarMock";
 
 // A fixed "random" so shuffles are repeatable.
@@ -84,5 +85,12 @@ describe("tasks", () => {
     expect(rows[0]).toMatchObject({ lemma: "듣다", form: "들어야 합니다" });
     expect(rows.map((r) => r.lemma)).toEqual(expect.arrayContaining(["돕다", "고르다"]));
     expect(rows).toHaveLength(4);
+  });
+});
+
+describe("ladder", () => {
+  it("is as long as the server counts it", () => {
+    expect(LADDER.use).toHaveLength(LADDER_USE);
+    expect(LADDER.recognize).toHaveLength(LADDER_RECOGNIZE);
   });
 });

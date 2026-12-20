@@ -8,6 +8,7 @@
 // from its translation. Right, and it is learned: it enters reviews (FSRS), first due the next day.
 // Wrong, and it goes one step down too: back among the words being learned on the ladder's last
 // step, to be passed in that session and checked again later. The owner can also mark a word they already know as learned (markLearned).
+import { NEW_PER_SESSION } from "@kquiz/contract";
 import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import type { Db } from "./db/client.js";
 import { cards, reviewStates, sessionLogs } from "./db/schema.js";
@@ -25,7 +26,7 @@ export const ACTIVE_WORDS = 3;
  * included (the app keeps to it, apps/web lib/session.ts): a session meets only what the one before it
  * left of these (metLastSession), and Today says so. A word taken onto the ladder but not met yet waits.
  */
-export const NEW_PER_SESSION = 2;
+export { NEW_PER_SESSION };
 /** Tasks in a row a word climbs in a session before it waits for its check. */
 export const LADDER_STEPS = 3;
 /** How long a word up the ladder waits before it is checked, so the check is from memory. */

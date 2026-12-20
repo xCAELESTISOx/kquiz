@@ -1,0 +1,22 @@
+{
+  "name": "@kquiz/contract",
+  "private": true,
+  "type": "module",
+  "description": "What the app and the server must agree on: learning rules and shared types. No runtime dependencies.",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2"
+  }
+}

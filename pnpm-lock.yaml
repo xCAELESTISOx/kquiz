@@ -13,6 +13,9 @@ importers:
       '@hono/node-server':
         specifier: ^2.1.5
         version: 2.1.5(hono@4.13.13)
+      '@kquiz/contract':
+        specifier: workspace:*
+        version: link:../../packages/contract
       '@kquiz/korean':
         specifier: workspace:*
         version: link:../../packages/korean
@@ -65,6 +68,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@kquiz/contract':
+        specifier: workspace:*
+        version: link:../../packages/contract
       '@kquiz/korean':
         specifier: workspace:*
         version: link:../../packages/korean
@@ -102,6 +108,12 @@ importers:
       vitest:
         specifier: ^5.0.5
         version: 5.0.5(@types/node@26.6.5)(vite@8.3.4(@types/node@26.6.5)(esbuild@0.28.2)(tsx@4.23.15))
+
+  packages/contract:
+    devDependencies:
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
 
   packages/korean:
     devDependencies:
