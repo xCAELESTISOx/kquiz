@@ -8,23 +8,21 @@ import { useLeechIds } from "../lib/leeches";
 import { describeErrors, segments, verdict } from "../lib/pronunciation";
 import { canRecord, MAX_SECONDS, Recorder, RecorderFailure, type RecorderError } from "../lib/recorder";
 import { wordsWord } from "../lib/plural";
-import { groupHash, navigate } from "../lib/router";
+import { groupHash } from "../lib/router";
 import { cardAudioUrl, useIntonation } from "../lib/practice";
 import { canSpeak, preloadSpeech, speak } from "../lib/speech";
 import type { Card, GroupFilter, QueueItem, RatingName, ScoreResult } from "../lib/types";
 import { HiddenTranslation } from "../ui/HiddenTranslation";
 import { LeechBadge } from "../ui/LeechBadge";
-import { CloseIcon, MicIcon, PlayIcon, RetryIcon, SpeakerIcon, StopIcon } from "../ui/icons";
+import { MicIcon, PlayIcon, RetryIcon, SpeakerIcon, StopIcon } from "../ui/icons";
 import { IntonationChart } from "../ui/IntonationChart";
 import { useCountUp } from "../ui/motion";
 import { useFamily, WordFamily } from "../ui/WordFamily";
+import { Finished } from "../ui/Finished";
+import { QueueHeader } from "../ui/QueueHeader";
+import { useEscapeHome } from "../ui/useEscapeHome";
+import { RATINGS } from "../ui/ratings";
 
-const RATINGS: { name: RatingName; label: string; key: string }[] = [
-  { name: "again", label: "Again", key: "1" },
-  { name: "hard", label: "Hard", key: "2" },
-  { name: "good", label: "Good", key: "3" },
-  { name: "easy", label: "Easy", key: "4" },
-];
 
 type Phase = "prompt" | "recording" | "scoring" | "result";
 
@@ -78,13 +76,7 @@ export function SpeechScreen({ group }: { group?: GroupFilter }) {
     if (queue) preloadSpeech(...queue.slice(0, 3).map((i) => i.card));
   }, [queue]);
 
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") navigate("today");
-    }
-    addEventListener("keydown", onKey);
-    return () => removeEventListener("keydown", onKey);
-  }, []);
+  useEscapeHome();
 
   const rated = useCallback((rating: RatingName) => {
     setQueue((q) => (q ? (rating === "again" ? [...q.slice(1), q[0]!] : q.slice(1)) : q));
@@ -96,23 +88,13 @@ export function SpeechScreen({ group }: { group?: GroupFilter }) {
 
   return (
     <main className="review speech">
-      <header className="review-top">
-        <a className="icon-button" href="#/" aria-label="End practice">
-          <CloseIcon />
-        </a>
-        <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={done}>
-          <div className="progress-fill" style={{ transform: `scaleX(${progress})` }} />
-        </div>
-        <span className="review-count">
-          {Math.min(done, total)} / {total}
-        </span>
-      </header>
+      <QueueHeader closeLabel="End practice" progress={progress} count={`${Math.min(done, total)} / ${total}`} now={done} max={total} />
 
       <div aria-live="polite">{error && <p className="notice notice-error">{error}</p>}</div>
 
       {!queue && !error && <div className="review-stage" aria-busy="true" />}
 
-      {queue && !item && <Finished count={done} />}
+      {queue && !item && <Finished>{done ? `You said ${done} ${wordsWord(done)}. That's all for today.` : "Nothing to practise right now."}</Finished>}
 
       {item && (
         <SpeechCard
@@ -571,22 +553,4 @@ function useSlow(active: boolean, ms: number): boolean {
     return () => clearTimeout(id);
   }, [active, ms]);
   return slow;
-}
-
-function Finished({ count }: { count: number }) {
-  return (
-    <div className="review-stage">
-      <div className="finished">
-        <p className="finished-mark" lang="ko">
-          잘했어요!
-        </p>
-        <p className="finished-text">
-          {count ? `You said ${count} ${wordsWord(count)}. That's all for today.` : "Nothing to practise right now."}
-        </p>
-        <a className="button primary" href="#/">
-          Home
-        </a>
-      </div>
-    </div>
-  );
 }
