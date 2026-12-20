@@ -128,6 +128,8 @@ function play(seed: number, rounds = 6) {
   // Answers on their way to the server, delivered a little later, in order.
   const inFlight: { word: Card; answer: LearningAnswer; typeNext: boolean; hear: boolean }[] = [];
   let stretches = 1;
+  /** "No new words this session" was pressed: no word is met as new after it. */
+  let noNew = false;
 
   const load = () => {
     const start = startRound(m, { got: server.queue(), learning: server.learning(), extras: server.extras(), hear });
@@ -160,6 +162,7 @@ function play(seed: number, rounds = 6) {
       continue;
     }
     const fix = fixing(m);
+    if (noNew) expect(item.learn?.kind, `met a new word after "no new words" (seed ${seed})`).not.toBe("intro");
     shown.push({ item, fix, alone: !(fix ? m.fixes! : m.queue!).some((i) => i.card.id !== item.card.id) });
     const byEar = item.learn ? item.learn.kind === "dictation" : item.mode === "listening";
     if (!fix && byEar && random() < 0.03) {
@@ -170,6 +173,12 @@ function play(seed: number, rounds = 6) {
       continue;
     }
     if (item.learn) {
+      if (!fix && item.learn.kind === "intro" && random() < 0.05) {
+        noNew = true;
+        m = reduce(m, { type: "noNew" });
+        shown.pop();
+        continue;
+      }
       if (!fix && item.learn.kind === "intro" && random() < 0.1) {
         const next = server.skip(item.card.id);
         m = reduce(m, { type: "skipped", word: item.card, next });

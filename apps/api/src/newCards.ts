@@ -323,6 +323,19 @@ export function answerLearning(db: Db, userId: number, id: number, ok: boolean, 
 export type SkipAnswer = { status: "skipped"; next: LearningItem | null } | { status: "not_new" } | { status: "not_found" };
 
 /**
+ * "No new words this session" on a word just shown as new: it no longer counts towards session
+ * `session`, and stays first in line for the next one. False when it wasn't counted there.
+ */
+export function unmarkMet(db: Db, userId: number, id: number, session: string): boolean {
+  const res = db
+    .update(cards)
+    .set({ metSession: null })
+    .where(and(eq(cards.id, id), eq(cards.userId, userId), eq(cards.metSession, session), isNull(cards.learnMetAt)))
+    .run();
+  return res.changes > 0;
+}
+
+/**
  * "Not now" on a word just met: it goes back to the pool, at its very end, and the next word from
  * the pool takes its place (`next`, none when it was the last). Only a word not yet started up the
  * ladder can be skipped; one partly learned stays where it is.

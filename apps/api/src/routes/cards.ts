@@ -6,7 +6,7 @@ import { cardCounts, cardFamily, createCards, deleteCard, getCard, listCards, li
 import { CARD_KINDS, newCardSchema, parseBulk } from "../cards.js";
 import type { Db } from "../db/client.js";
 import { LOG_ID } from "../sessionLogs.js";
-import { answerLearning, learningWords, markLearned, markMet, skipLearning } from "../newCards.js";
+import { answerLearning, learningWords, markLearned, markMet, skipLearning, unmarkMet } from "../newCards.js";
 import { linkParts } from "../phrases.js";
 import { linkSimilar, similarNoteSchema, unlinkSimilar } from "../similar.js";
 import { isExtraVoice } from "../voices.js";
@@ -200,6 +200,15 @@ export function cardRoutes(db: Db, now: () => Date, timeZone: string) {
     const body = z.object({ session: z.string().regex(LOG_ID) }).safeParse(await jsonBody(c));
     if (!body.success) return invalid(c, body.error);
     if (!id.success || !markMet(db, c.get("user").id, id.data, body.data.session)) return c.json({ error: "not_found" }, 404);
+    return c.json({ ok: true });
+  });
+
+  // "No new words this session" on a word shown as new: it doesn't count towards that session after all.
+  app.post("/:id/learning/unmet", async (c) => {
+    const id = idParam.safeParse(c.req.param("id"));
+    const body = z.object({ session: z.string().regex(LOG_ID) }).safeParse(await jsonBody(c));
+    if (!body.success) return invalid(c, body.error);
+    if (id.success) unmarkMet(db, c.get("user").id, id.data, body.data.session);
     return c.json({ ok: true });
   });
 

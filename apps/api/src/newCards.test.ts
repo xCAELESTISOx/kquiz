@@ -184,6 +184,23 @@ describe("new words", () => {
     expect((await t.request("/reviews/stats")).json.newCards.fresh).toBe(1);
   });
 
+  it("no new words this session: the word shown doesn't count, and stays first in line", async () => {
+    const t = testApp({}, { learnNewWords: false });
+    await t.signIn();
+    const words = fromClaude(t, 5);
+    const first = (await t.request("/cards/learning")).json.items[0].card.id;
+    await t.request("/session-logs/AAAAA2", {
+      method: "PUT",
+      body: { startedAt: t.clock.now.toISOString(), screen: "learn", tasks: [{ n: 1, card: { id: first }, learn: "intro", result: "skipped", answers: [] }], events: [] },
+    });
+    await t.request(`/cards/${first}/learning/met`, { body: { session: "AAAAA2" } });
+    expect((await t.request("/reviews/stats")).json.newCards.fresh).toBe(1);
+    expect((await t.request(`/cards/${first}/learning/unmet`, { body: { session: "AAAAA2" } })).status).toBe(200);
+    expect((await t.request("/reviews/stats")).json.newCards.fresh).toBe(2);
+    expect((await t.request("/cards/learning?session=BBBBB2")).json.items[0].card.id).toBe(words[0]!.id);
+    expect((await t.request(`/cards/${first}/learning/unmet`, { body: { session: "nope" } })).status).toBe(400);
+  });
+
   it("can be skipped as met: to the back of the pool, the next word in its place", async () => {
     const t = testApp({}, { learnNewWords: false });
     await t.signIn();

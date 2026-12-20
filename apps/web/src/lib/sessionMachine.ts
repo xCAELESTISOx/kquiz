@@ -251,6 +251,8 @@ export type Event =
   | { type: "unsent" }
   /** "Not now" on a word as it was met: the next new word (if any) comes in its place. */
   | { type: "skipped"; word: Card; next: LearningItem | null }
+  /** "No new words this session" on a word as it was met: it and every new word queued are dropped, none joins. */
+  | { type: "noNew" }
   /** "Can't listen now" on a task by ear. */
   | { type: "cantListen" }
   /** A speech review switched to picking from options (and in a session, the rest not said either). */
@@ -315,6 +317,15 @@ function apply(m: Machine, e: Event): Machine {
     case "skipped": {
       const rest = (m.queue ?? []).filter((i) => i.card.id !== e.word.id);
       return { ...m, queue: e.next ? [introTask(e.next.card), ...rest] : rest };
+    }
+    case "noNew": {
+      // The word on screen wasn't met after all, nor are the new words queued after it; the words
+      // already begun go on up their ladders.
+      const q = m.queue ?? [];
+      const dropped = q.filter((i) => i.learn?.kind === "intro").length;
+      // Each was counted as met when it was queued.
+      const metNew = Math.max(0, m.metNew - dropped);
+      return { ...m, queue: q.filter((i) => i.learn?.kind !== "intro"), metNew, newCap: metNew, held: m.held + dropped };
     }
     case "cantListen":
       return {

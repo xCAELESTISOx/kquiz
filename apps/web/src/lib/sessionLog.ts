@@ -158,6 +158,15 @@ function tellMet(cardId: number, session: string): void {
   void request("POST", `/cards/${cardId}/learning/met`, { body: { session }, resend: true, fallback: () => ({ ok: true }) }).catch(() => undefined);
 }
 
+/**
+ * "No new words this session" on a word as it was met: it no longer counts towards this session's
+ * new words, so the next session may meet it (and another) as new.
+ */
+export function logNotMet(cardId: number): void {
+  if (!log) return;
+  void request("POST", `/cards/${cardId}/learning/unmet`, { body: { session: log.id }, resend: true, fallback: () => ({ ok: true }) }).catch(() => undefined);
+}
+
 /** Task `task` of the current log changed: the next save sends it again. */
 function touched(task: Task): void {
   if (log) log.dirty = Math.min(log.dirty, task.n - 1);
