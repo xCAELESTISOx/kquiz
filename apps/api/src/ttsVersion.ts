@@ -21,13 +21,8 @@ export const TTS_CHANGES: readonly TtsChange[] = [
 /** The version every new recording is made with. */
 export const TTS_VERSION = Math.max(1, ...TTS_CHANGES.map((c) => c.version));
 
-const isSingleWord = (text: string) => !text.trim().includes(" ");
-
 const wantedFor = (singleWord: boolean) =>
   Math.max(1, ...TTS_CHANGES.filter((c) => !c.singleWords || singleWord).map((c) => c.version));
-
-/** The oldest version a recording of `text` can have and still be served as final. */
-export const wantedTtsVersion = (text: string) => wantedFor(isSingleWord(text));
 
 /** SQL: true when the recording of `text` made with `version` is to be made again. */
 export function outdatedSql(text: SQLWrapper, version: SQLWrapper): SQL<boolean> {
