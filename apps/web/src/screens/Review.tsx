@@ -1,32 +1,48 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, holdReview, isConnectionError, markExtra, releaseHeldReview, takeBackReview } from "../lib/api";
 import { clozeFor } from "../lib/cloze";
 import { useLeechIds } from "../lib/leeches";
-import { everyKind, mixWays, serverModes } from "../lib/mix";
-import { builds, taskKind, taskWay } from "../lib/taskWay";
-import { learnKind, vary, type TaskKind } from "../lib/variety";
-import { afterFix, afterIntro, buildable, firstTasks, NEW_PER_SESSION, insertAfter, taskKey, unseen, insertNext, interleave, introTask, LEARN_GAP, learnTask, SESSION_MAX, SESSION_TASKS, onward, toFront, topUp, unfinished, usableSpare, withMistake, withoutListening, withoutMistake } from "../lib/session";
+import { everyKind, serverModes } from "../lib/mix";
 import { prefetchPictures } from "../lib/pictureCache";
-import { currentLogId, endLog, flushLog, logEvent, logOutcome, logServer, logShown, startLog } from "../lib/sessionLog";
-import { SessionId, useLongPress } from "../ui/SessionId";
 import { canRecord, type Recorder } from "../lib/recorder";
+import { SESSION_TASKS } from "../lib/session";
+import {
+  current,
+  exhausted,
+  fixIntro as isFixIntro,
+  fixing as isFixing,
+  initial,
+  paused,
+  planRound,
+  reduce,
+  roundPhrases,
+  sendsToServer,
+  startRound,
+  summary as isSummary,
+  typesNext,
+  type Event,
+  type Machine,
+} from "../lib/sessionMachine";
+import { currentLogId, endLog, flushLog, logEvent, logOutcome, logServer, logShown, startLog } from "../lib/sessionLog";
 import { canSpeak, preloadSpeech, speak } from "../lib/speech";
-import { forgetVoice, heard } from "../lib/voices";
+import { builds, taskWay } from "../lib/taskWay";
 import type { Card, ChoiceOption, GroupFilter, MixKind, PhraseTiles, QueueItem, QueueMode, RatingName, WordSkills } from "../lib/types";
-import { UndoIcon } from "../ui/icons";
+import { forgetVoice, heard } from "../lib/voices";
 import { Finished } from "../ui/Finished";
+import { UndoIcon } from "../ui/icons";
 import { QueueHeader } from "../ui/QueueHeader";
 import { RATINGS } from "../ui/ratings";
+import { SessionId, useLongPress } from "../ui/SessionId";
 import { useEscapeHome } from "../ui/useEscapeHome";
 import { ChoiceCard } from "./Choice";
 import { MixSetup } from "./MixSetup";
 import { PhraseCard } from "./Phrase";
 import { SpeechCard } from "./Speech";
-import { TypeCard, type TypeAsk } from "./Typing";
+import { TypeCard } from "./Typing";
 import { FixIntro } from "./review/FixIntro";
 import { canSay, LearnStep } from "./review/LearnStep";
 import { RecallCard, type Exit } from "./review/RecallCard";
-import { SessionDone, type Learnt } from "./review/SessionDone";
+import { SessionDone } from "./review/SessionDone";
 import "../ui/learn.css";
 import "../ui/today.css";
 
@@ -42,7 +58,8 @@ import "../ui/today.css";
  * server. The tasks missed in the stretch are then gone over again, after a screen that says so,
  * until each is right: practice only, since the miss already went to the schedule. Then a summary
  * offers as many more. A session that runs short of reviews and new words goes on with extra
- * practice on words already learned (session.ts topUp), off the schedule.
+ * practice on words already learned (session.ts topUp), off the schedule. How the session moves on
+ * is lib/sessionMachine.ts; this draws it.
  */
 export function ReviewScreen({
   mode,
@@ -57,81 +74,46 @@ export function ReviewScreen({
   /** "Learn": a stretch of new words and reviews together, SESSION_TASKS answers at a time. */
   session?: boolean;
 }) {
-  const [queue, setQueue] = useState<QueueItem[]>();
-  const [total, setTotal] = useState(0);
-  const [done, setDone] = useState(0);
+  // Where the session stands (lib/sessionMachine.ts). The ref is the latest state, read by the
+  // handlers so a tap acts on what is on screen and plays the next card inside itself.
+  const machine = useRef<Machine>(undefined);
+  machine.current ??= initial(!!session);
+  const [m, setM] = useState(machine.current);
+  const dispatch = useCallback((event: Event): Machine => {
+    const next = reduce(machine.current!, event);
+    machine.current = next;
+    setM(next);
+    return next;
+  }, []);
+
   const [revealed, setRevealed] = useState(false);
   const [step, setStep] = useState(0);
   const [error, setError] = useState<string>();
   // The card just graded, drawn once more on its way out. Purely decorative: the next card is live at once.
   const [exit, setExit] = useState<Exit>();
   // The last rating and the session as it was before it, for going back to that card.
-  const [last, setLast] = useState<{ reviewId: string; queue: QueueItem[]; done: number; mistakes: QueueItem[] }>();
+  const [last, setLast] = useState<{ reviewId: string; state: Machine }>();
   const shownAt = useRef(performance.now());
   // Mixed sessions say some cards aloud; the microphone is asked for once per session.
   const recorder = useRef<Recorder>(undefined);
-  // Look-alike words for the speech items, and the ones picked from them instead of said aloud.
+  // Look-alike words for picking a word, and blocks for the phrases, which are built rather than recalled (Phrase.tsx).
   const [options, setOptions] = useState<Record<number, ChoiceOption[]>>({});
-  const [quiet, setQuiet] = useState<ReadonlySet<QueueItem>>(new Set());
-  // The ones typed in Hangul instead: speech items by their translation, listening ones by ear.
-  const [typed, setTyped] = useState<ReadonlyMap<QueueItem, TypeAsk>>(new Map());
-  // Blocks for the phrases, which are built rather than recalled (Phrase.tsx).
   const [tiles, setTiles] = useState<Record<number, PhraseTiles>>({});
+  const optionsRef = useRef(options);
+  optionsRef.current = options;
+  const canPick = useCallback((id: number) => (optionsRef.current[id]?.length ?? 0) > 0, []);
   // A mixed session starts once its kinds are picked.
   const [kinds, setKinds] = useState<ReadonlySet<MixKind> | undefined>(() => (all ? everyKind(group?.kind === "phrase") : undefined));
-  // A session: when this stretch began, whether it is over, what it did, and answers still on their way.
-  // Answers given in the session, and how many this stretch runs to.
-  const [answered, setAnswered] = useState(0);
-  const [goal, setGoal] = useState(SESSION_TASKS);
-  const [over, setOver] = useState(false);
-  const [round, setRound] = useState(0);
-  // New words of this session by where they got to, and the known words reviewed: ids, so a word
-  // answered in two ways or on two steps counts once.
-  const [learnt, setLearnt] = useState<Record<Learnt, ReadonlySet<number>>>(() => ({
-    met: new Set(),
-    climbed: new Set(),
-    learned: new Set(),
-    reviewed: new Set(),
-    practiced: new Set(),
-  }));
-  const note = useCallback(
-    (kind: Learnt, id: number) =>
-      setLearnt((l) => (l[kind].has(id) ? l : { ...l, [kind]: new Set(l[kind]).add(id) })),
-    [],
-  );
-  const [answering, setAnswering] = useState(0);
-  // A session: the tasks missed in this stretch, and, once going over them, the ones not yet right.
-  const [mistakes, setMistakes] = useState<QueueItem[]>([]);
-  const [fixes, setFixes] = useState<QueueItem[]>();
-  // New words begun in this stretch: past its goal it runs on (up to SESSION_MAX) only for their steps.
-  const [started, setStarted] = useState<ReadonlySet<number>>(() => new Set());
-  // The card answered last: past the goal, a word's next step doesn't come straight after it.
-  const [just, setJust] = useState<number>();
-  // The tasks answered in this session (session.ts taskKey): none is asked twice, but for the mistakes.
-  const seen = useRef(new Set<string>());
-  // Learned words for extra practice, joining when the session runs short (session.ts topUp).
-  const spare = useRef<QueueItem[]>([]);
-  // Words met for the first time in this session, and how many may be (NEW_PER_SESSION less what the
-  // session before met, as the server says on the first fetch), "Another round" included.
-  const metNew = useRef(0);
-  const newCap = useRef<number | undefined>(undefined);
-  // Saying aloud turned off for this session ("Can't speak now" on a new word, or a review switched to options).
-  const [silent, setSilent] = useState(false);
-  // "Can't listen now": nothing more by ear this session (session.ts withoutListening). Not in a
-  // listening review, which is all by ear.
-  const deaf = useRef(false);
-  const hearing = useCallback(() => canSpeak() && !deaf.current, []);
+  // "Can't listen now" is offered where reviews come in other ways too, not in a listening review, which is all by ear.
   const mayGoDeaf = !!session || mode === "mixed";
-  const extra = !!session && answered >= goal;
-  const pending = extra && queue ? unfinished(queue, started, just) : 0;
-  // The stretch is over: its goal is reached and its words have done their steps (or it hit
-  // SESSION_MAX), or nothing is left; either way with no answer on its way.
-  const ended = !!session && !!queue && (over || (answering === 0 && (extra ? pending < 0 : !queue[0])));
-  // Then first a screen for the mistakes, then the mistakes themselves, then the summary.
-  const fixIntro = ended && !fixes && mistakes.length > 0;
-  const fixing = ended && !!fixes && fixes.length > 0;
-  const summary = ended && !fixIntro && !fixing;
-  const pause = summary || fixIntro;
+
+  const { queue, learnt, mistakes, fixes } = m;
+  const fixIntro = isFixIntro(m);
+  const fixing = isFixing(m);
+  const summary = isSummary(m);
+  const pause = paused(m);
+  const item = current(m);
+  const { quiet, typed } = m.asked;
 
   // Every session keeps a log for Claude to look into (lib/sessionLog.ts); its id is copied by a long press.
   useEffect(() => {
@@ -151,112 +133,71 @@ export function ReviewScreen({
           : "Review · KQuiz";
     if (mode === "mixed" && !kinds) return;
     const modes = kinds && serverModes(kinds);
+    // Left (or loaded again, as React does in development) before the answer came: it is dropped.
+    let live = true;
     Promise.all([
       group ? api.group(mode, group, modes) : api.queue(mode, mode === "mixed" ? 200 : undefined, modes),
       session ? api.learning(currentLogId()) : { items: [], pool: 0 },
       session ? api.extra(SESSION_TASKS).catch(() => ({ items: [] as QueueItem[] })) : { items: [] as QueueItem[] },
     ]).then(
-      async ([{ items: got }, learning, { items: heardExtras }]) => {
-        const extras = deaf.current ? withoutListening(heardExtras) : heardExtras;
-        // Another round: a task already asked in this session doesn't come again (a miss in extra
-        // practice makes its review due now, for the next session).
-        const asked0 = session ? unseen(got, seen.current) : got;
-        const all = deaf.current ? withoutListening(asked0) : asked0;
+      async ([{ items: got }, learning, { items: extras }]) => {
+        const start = startRound(machine.current!, { got, learning, extras, hear: canSpeak() });
         // Every picture the session may show, fetched now so none waits on the network later:
         // the words in the queue, then the ones that join from the pool as words are learned.
         void prefetchPictures([
           ...learning.items.map((i) => i.card.picture?.url),
-          ...all.map((i) => i.card.picture?.url),
+          ...start.all.map((i) => i.card.picture?.url),
           ...(("upcoming" in learning && learning.upcoming) || []),
         ]);
-        newCap.current ??= Math.min(NEW_PER_SESSION, "newLeft" in learning && learning.newLeft !== undefined ? learning.newLeft : NEW_PER_SESSION);
-        const fresh = firstTasks(learning.items, hearing(), newCap.current - metNew.current);
-        metNew.current += fresh.filter((i) => i.learn?.kind === "intro").length;
         // Look-alikes give the wrong options for picking a word.
         const ids = [
           ...new Set([
-            ...[...all, ...extras].filter((i) => i.mode === "speech").map((i) => i.card.id),
-            ...fresh.map((i) => i.card.id),
+            ...[...start.all, ...start.extras].filter((i) => i.mode === "speech").map((i) => i.card.id),
+            ...start.fresh.map((i) => i.card.id),
           ]),
         ];
         // How each word has gone each way: more often asked the way it goes worst (lib/mix.ts).
-        const askable = [...new Set([...all, ...extras].filter((i) => i.mode !== "meaning").map((i) => i.card.id))];
+        const askable = [...new Set([...start.all, ...start.extras].filter((i) => i.mode !== "meaning").map((i) => i.card.id))];
         const [{ options }, { skills }] = await Promise.all([
           ids.length ? api.choices(ids).catch(() => ({ options: {} as Record<number, ChoiceOption[]> })) : { options: {} as Record<number, ChoiceOption[]> },
           askable.length ? api.wordSkills(askable).catch(() => ({ skills: {} as Record<number, WordSkills> })) : { skills: {} as Record<number, WordSkills> },
         ]);
         // A single-mode session asks every item its own way.
-        // Each review is asked the way used least so far, counting the new words' typed steps, and
-        // the order keeps tasks of one kind apart (lib/variety.ts).
-        const ways = mixWays(
-          [...all, ...extras],
-          kinds ?? new Set([mode as MixKind]),
-          { record: canRecord(), pick: (i) => (options[i.card.id]?.length ?? 0) > 0 },
-          Math.random,
-          fresh.flatMap((i) => { const k = learnKind(i); return k === "write" || k === "dictation" ? [k] : []; }),
-          (i) => skills[i.card.id],
-        );
-        const planned = vary(interleave(all.filter((i) => ways.has(i)), fresh), (i) => learnKind(i) ?? ways.get(i));
-        // Run short, the session takes in learned words as it goes (extra practice, off the schedule).
-        const { queue: items, spare: left } = session
-          ? topUp(planned, extras.filter((i) => ways.has(i)), answered, goal, seen.current)
-          : { queue: planned, spare: [] };
-        spare.current = left;
-        markExtra([...items, ...left]);
-        const asked = [...items, ...left];
-        const phrases = asked.filter((i) => i.learn ? i.card.kind === "phrase" : builds(i, ways.get(i) === "dictation"));
+        if (!live) return;
+        const round = planRound(machine.current!, start, { kinds: kinds ?? new Set([mode as MixKind]), record: canRecord(), options, skills });
+        markExtra([...round.queue, ...round.spare]);
+        const phrases = roundPhrases(round);
         const { tiles } = phrases.length
           ? await api.blocks(phrases.map((i) => i.card.id)).catch(() => ({ tiles: {} as Record<number, PhraseTiles> }))
           : { tiles: {} };
+        if (!live) return;
         setTiles(tiles);
         setOptions(options);
-        setQuiet(new Set(asked.filter((i) => ways.get(i) === "choice")));
-        setTyped(
-          new Map(asked.flatMap((i): [QueueItem, TypeAsk][] => (ways.get(i) === "write" ? [[i, "meaning"]] : ways.get(i) === "dictation" ? [[i, "sound"]] : []))),
-        );
+        const way = (i: QueueItem) => round.ways.get(i) ?? "recall";
         logEvent("queue", {
-          round,
+          round: machine.current!.round,
           kinds: kinds ? [...kinds] : [mode],
-          items: items.slice(0, 80).map((i) => `${i.card.korean} ${i.learn ? `learn:${i.learn.check ? "check" : i.learn.kind}` : `${i.extra ? "extra " : ""}${i.mode}:${ways.get(i) ?? "recall"}`}`),
-          ...(session ? { spare: left.map((i) => `${i.card.korean} ${i.mode}:${ways.get(i) ?? "recall"}`) } : {}),
+          items: round.queue.slice(0, 80).map((i) => `${i.card.korean} ${i.learn ? `learn:${i.learn.check ? "check" : i.learn.kind}` : `${i.extra ? "extra " : ""}${i.mode}:${way(i)}`}`),
+          ...(session ? { spare: round.spare.map((i) => `${i.card.korean} ${i.mode}:${way(i)}`) } : {}),
         });
-        setQueue(items);
-        setTotal(items.length);
+        const next = dispatch({ type: "loaded", round });
         shownAt.current = performance.now();
         // The tap that opened the screen may still count; if not, the big button is right there.
-        if (items[0]?.mode === "listening") speak(heard(items[0]));
+        const first = current(next);
+        if (first?.mode === "listening") speak(heard(first));
       },
       (e: Error) => {
+        if (!live) return;
         logEvent("error", { message: e.message });
         setError(e.message);
       },
     );
+    return () => {
+      live = false;
+    };
     // A new group is a new screen (App keys it), so `group` never changes here.
-  }, [mode, kinds, round]);
+  }, [mode, kinds, m.round]);
 
-  /** How a task in the queue is shown, so a step put back doesn't land next to one of its kind. */
-  const kindOf = useCallback((i: QueueItem): TaskKind => taskKind(i, { quiet, typed }), [quiet, typed]);
-
-  /**
-   * Can't speak now (said so on a new word, or a review switched to options): the reviews still to be
-   * said aloud are picked or typed instead, by turns, rather than each asking to switch again.
-   */
-  const hush = useCallback(
-    (q: readonly QueueItem[]) => {
-      setSilent(true);
-      const aloud = q.filter((i) => !i.learn && i.mode === "speech" && !quiet.has(i) && !typed.has(i) && !builds(i, false));
-      let n = 0;
-      const pick: QueueItem[] = [];
-      const write: QueueItem[] = [];
-      for (const i of aloud) ((options[i.card.id]?.length ?? 0) > 0 && n++ % 2 === 0 ? pick : write).push(i);
-      if (pick.length) setQuiet((s) => new Set([...s, ...pick]));
-      if (write.length) setTyped((t) => new Map([...t, ...write.map((i): [QueueItem, TypeAsk] => [i, "meaning"])]));
-    },
-    [quiet, typed, options],
-  );
-
-  // Past the goal the step still due is brought to the front first (below), so the queue's head stays the card on screen.
-  const item = pause ? undefined : fixing ? fixes![0] : extra && pending !== 0 ? undefined : queue?.[0];
   const card = item?.card;
   const learning = !!item?.learn;
   const listening = item?.mode === "listening";
@@ -279,142 +220,80 @@ export function ReviewScreen({
     preloadSpeech(...queue.slice(0, 3).map(heard));
   }, [queue]);
 
-  // Run dry before the goal some other way (a word skipped, a step that didn't come): extra practice joins.
-  useLayoutEffect(() => {
-    if (!session || !queue || queue.length || answering > 0 || answered >= goal || fixes) return;
-    const filled = topUp(queue, spare.current, answered, goal, seen.current);
-    spare.current = filled.spare;
-    if (filled.queue.length) setQueue(filled.queue);
-  }, [session, queue, answering, answered, goal, fixes]);
-
-  // Past the goal, the next step of a word begun in this stretch comes before anything else.
-  useLayoutEffect(() => {
-    if (extra && !fixes && pending > 0) setQueue((q) => (q ? toFront(q, unfinished(q, started, just)) : q));
-  }, [extra, fixes, pending, started, just]);
-
-  /** The queue after an answer and the card it shows next (session.ts onward). */
-  const ahead = useCallback(
-    (q: QueueItem[], begun: ReadonlySet<number> = started) => {
-      if (!session) return { queue: q, shown: q[0] };
-      // The task just answered counts as seen already.
-      if (queue?.[0]) seen.current.add(taskKey(queue[0]));
-      const next = onward(unseen(q, seen.current), answered + 1, goal, begun, queue?.[0]?.card.id);
-      if (answered + 1 >= goal) return next;
-      // Run short before the goal: extra practice joins, inside the tap (audio plays from it).
-      const filled = topUp(next.queue, spare.current, answered + 1, goal, seen.current);
-      spare.current = filled.spare;
-      return { queue: filled.queue, shown: filled.queue[0] };
-    },
-    [session, answered, goal, started, queue],
-  );
-
-  /** One more answer in a session; past its goal the stretch runs on only to finish its words. */
-  const count = useCallback((done: QueueItem) => {
-    if (!session) return;
-    setJust(done.card.id);
-    seen.current.add(taskKey(done));
-    const n = answered + 1;
-    setAnswered(n);
-    if (n >= goal + SESSION_MAX - SESSION_TASKS) setOver(true);
-  }, [session, answered, goal]);
-
   /**
-   * On to the next card (`shown`, the one the queue now starts with): a fresh screen, timed from now,
-   * and a task by ear plays inside the tap, where iOS still lets audio play.
+   * On to the card the session now shows: a fresh screen, timed from now, and a task by ear plays
+   * inside the tap, where iOS still lets audio play.
    */
-  const advance = useCallback((shown: QueueItem | undefined) => {
+  const advance = useCallback((next: Machine | undefined) => {
     setRevealed(false);
     setStep((n) => n + 1);
     shownAt.current = performance.now();
+    const shown = next && current(next);
     if (shown?.mode === "listening") speak(heard(shown));
   }, []);
 
-  /** A mistake gone over: right, it is done; wrong, it comes again after the others. */
-  const fixed = useCallback(
-    (ok: boolean) => {
-      if (!fixes) return;
-      const next = afterFix(fixes, ok);
-      setFixes(next);
-      setExit(undefined);
-      advance(next[0]);
-    },
-    [fixes, advance],
-  );
-
   /** "Fix mistakes": the mistakes of this stretch, in the order they were made. */
   const startFixes = useCallback(() => {
-    logEvent("fix-start", { mistakes: mistakes.map((m) => m.card.korean) });
+    logEvent("fix-start", { mistakes: machine.current!.mistakes.map((m) => m.card.korean) });
     setLast(undefined);
     void releaseHeldReview();
-    setFixes(mistakes);
-    advance(mistakes[0]);
-  }, [mistakes, advance]);
+    advance(dispatch({ type: "startFixes" }));
+  }, [dispatch, advance]);
 
   const reveal = useCallback(() => {
     if (card && !revealed) setRevealed(true);
   }, [card, revealed]);
 
-  /**
-   * A review graded, by hand or by its own card: a forgotten one comes back at the end of this run
-   * (heard in a new voice then), like Anki's relearning step; in a session that is the mistakes gone
-   * over after the stretch.
-   */
-  const graded = useCallback(
-    (done: QueueItem, rating: RatingName) => {
-      if (!queue) return;
-      if (rating === "again") forgetVoice(done);
-      if (rating === "again" && session) setMistakes((m) => withMistake(m, done));
-      const { queue: next, shown } = ahead(rating === "again" && !session ? [...queue.slice(1), queue[0]!] : queue.slice(1));
-      setQueue(next);
-      if (rating !== "again") setDone((n) => n + 1);
-      note(done.extra ? "practiced" : "reviewed", done.card.id);
-      advance(shown);
-      count(done);
-    },
-    [queue, session, ahead, note, advance, count],
-  );
-
+  /** A review recalled and graded by hand; held a moment, so it can be taken back. */
   const rate = useCallback(
     (rating: RatingName, swiped = false) => {
-      if (!item || !card || !revealed || !queue || speaking) return;
+      const before = machine.current!;
+      const item = current(before);
+      if (!item || !revealed || speaking) return;
       logOutcome({ rating });
-      if (fixing) {
-        fixed(rating !== "again");
-        // A swiped card has already flown off under the finger.
-        if (!swiped) setExit({ step, rating, card });
+      const flying = swiped ? undefined : { step, rating, card: item.card };
+      // A mistake gone over is practice: nothing goes to the schedule.
+      if (isFixing(before)) {
+        advance(dispatch({ type: "graded", rating }));
+        setExit(flying);
         return;
       }
       // A swiped card has already flown off under the finger.
-      setExit(swiped ? undefined : { step, rating, card });
+      setExit(flying);
       const reviewId = crypto.randomUUID();
       void holdReview({
         id: reviewId,
-        cardId: card.id,
+        cardId: item.card.id,
         mode: item.mode,
         rating,
         reviewedAt: new Date().toISOString(),
         elapsedMs: Math.round(performance.now() - shownAt.current),
       }).catch((e: Error) => setError(e.message));
-      setLast({ reviewId, queue, done, mistakes });
-      graded(item, rating);
+      setLast({ reviewId, state: before });
+      // A forgotten card is heard in a new voice when it comes again.
+      if (rating === "again") forgetVoice(item);
+      advance(dispatch({ type: "graded", rating }));
     },
-    [item, card, revealed, step, queue, done, speaking, fixing, fixed, mistakes, graded],
+    [revealed, speaking, step, dispatch, advance],
   );
 
   /** A card said, picked, typed or built has sent its own rating; the session moves on. */
   const spoken = useCallback(
     (rating: RatingName) => {
-      if (!queue) return;
+      const before = machine.current!;
+      const item = current(before);
+      if (!item) return;
       logOutcome({ rating });
-      // A mistake gone over is practice: its card sent nothing.
-      if (fixing) return fixed(rating !== "again");
-      // Going back over it would rate it twice, so the held rating goes out now.
-      setLast(undefined);
-      void releaseHeldReview();
       setExit(undefined);
-      graded(queue[0]!, rating);
+      if (!isFixing(before)) {
+        // Going back over it would rate it twice, so the held rating goes out now.
+        setLast(undefined);
+        void releaseHeldReview();
+        if (rating === "again") forgetVoice(item);
+      }
+      advance(dispatch({ type: "graded", rating }));
     },
-    [queue, fixing, fixed, graded],
+    [dispatch, advance],
   );
 
   /** Look-alikes and blocks for a new word that joins the session midway. */
@@ -425,82 +304,43 @@ export function ReviewScreen({
   }, []);
 
   /**
-   * A step of learning a new word is done. Meeting it is followed at once by tasks on it (afterIntro); an answer
-   * goes to the server, which says where the word stands now: its next step comes back a few cards
-   * on, or it has climbed its ladder (and the next word from the pool joins), or it is learned.
+   * A step of learning a new word is done. Meeting it is followed at once by tasks on it; an answer
+   * goes to the server, which says where the word stands now (sessionMachine.ts server).
    */
   const learned = useCallback(
     (ok: boolean, quiet = false) => {
-      if (!queue || !item?.learn) return;
+      const before = machine.current!;
+      const item = current(before);
+      if (!item?.learn) return;
       const logged = logOutcome({ ok, ...(quiet ? { note: "can't speak now" } : {}) });
+      setExit(undefined);
+      const word = item.card;
+      const event = { type: "learned", ok, quiet, hear: canSpeak(), say: canSay(word), options: optionsRef.current[word.id] ?? [], canPick } as const;
       // A mistake gone over is practice: the ladder on the server already has the miss.
-      if (fixing) return fixed(ok);
-      setMistakes((m) => (ok ? withoutMistake(m, item) : withMistake(m, item)));
+      if (isFixing(before)) return advance(dispatch(event));
       setLast(undefined);
       void releaseHeldReview();
-      setExit(undefined);
-      // "Can't speak now": no more saying aloud in this session.
-      if (quiet) hush(queue.slice(1));
-      const rest = quiet ? queue.slice(1).filter((i) => i.learn?.kind !== "aloud") : queue.slice(1);
-      const word = item.card;
-      note("met", word.id);
-      setStarted((s) => (s.has(word.id) ? s : new Set(s).add(word.id)));
-      const kind = item.learn.kind;
-      // Built (or met, with nothing to build): the word climbs to typing it, which comes at once, after
-      // saying it aloud. Put in now rather than on the server's answer, so it never waits on the network.
-      const typeNext = ok && (kind === "build" || (kind === "intro" && !buildable(word)));
-      // Meeting a word is followed at once by tasks on it; a missed pick comes back a few cards on.
-      const after =
-        kind === "intro"
-          ? [...afterIntro(word, options[word.id] ?? [], { hear: hearing(), say: !silent && canSay(word) }), ...rest]
-          : kind === "choose" && !ok
-            ? insertAfter([item, ...rest], item, LEARN_GAP, kindOf).slice(1)
-            : rest;
-      const { queue: next, shown } = ahead(
-        typeNext ? insertNext([item, ...after], learnTask(word, 1, hearing())).slice(1) : after,
-        started.has(word.id) ? started : new Set(started).add(word.id),
+      advance(dispatch(event));
+      if (!sendsToServer(item)) return;
+      const typeNext = typesNext(item, ok);
+      api.answerLearning(word.id, ok).then(
+        (answer) => {
+          logServer(logged, `${answer.status}${"step" in answer && answer.step !== undefined ? ` step ${answer.step}` : ""}`);
+          const met = machine.current!.metNew;
+          const next = dispatch({ type: "server", word, answer, typeNext, hear: canSpeak() });
+          // The next word from the pool joins.
+          if (answer.status === "passed" && answer.next && next.metNew > met) prepare(answer.next.card);
+        },
+        // No connection even after a second try: the word stays where it was and comes up again
+        // next time, which is not worth a red banner over the session.
+        (e: Error) => {
+          logServer(logged, `not sent: ${e.message}`);
+          dispatch({ type: "unsent" });
+          if (!isConnectionError(e)) setError(e.message);
+        },
       );
-      setQueue(next);
-      advance(shown);
-      // Meeting a word is a screen of the session too, so the count moves from the first tap.
-      count(item);
-      // Picking and saying are practice on the spot; the ladder on the server starts with building.
-      if (kind === "choose" || kind === "aloud") return;
-      // A word of one syllable has nothing to build: meeting it climbs that step.
-      if (kind === "intro" && buildable(word)) return;
-      setAnswering((n) => n + 1);
-      api
-        .answerLearning(word.id, ok)
-        .then(
-          (res) => {
-            logServer(logged, `${res.status}${"step" in res && res.step !== undefined ? ` step ${res.step}` : ""}`);
-            // Typing it is already in the queue.
-            if (res.status === "climbed" && res.step === 1 && typeNext) return;
-            if (res.status === "climbed" || res.status === "missed") {
-              // A step already answered in this session waits for the next one.
-              const nextStep = learnTask(word, res.step, hearing());
-              if (!seen.current.has(taskKey(nextStep))) setQueue((q) => insertAfter(q ?? [], nextStep, LEARN_GAP, kindOf));
-            }
-            else if (res.status === "passed") {
-              note("climbed", word.id);
-              // The next word joins only while the session has room for another new one; else it waits for the next session.
-              if (res.next && metNew.current < (newCap.current ?? NEW_PER_SESSION)) {
-                metNew.current++;
-                prepare(res.next.card);
-                setQueue((q) => insertAfter(q ?? [], introTask(res.next!.card)));
-              }
-            } else note("learned", word.id);
-          },
-          // No connection even after a second try: the word stays where it was and comes up again
-          // next time, which is not worth a red banner over the session.
-          (e: Error) => {
-            logServer(logged, `not sent: ${e.message}`);
-            if (!isConnectionError(e)) setError(e.message);
-          },
-        )
-        .finally(() => setAnswering((n) => n - 1));
     },
-    [queue, item, prepare, count, options, note, silent, fixing, fixed, ahead, started, hush, kindOf, hearing, advance],
+    [dispatch, advance, prepare, canPick],
   );
 
   /**
@@ -520,11 +360,7 @@ export function ReviewScreen({
         (res) => {
           logServer(logged, res.next ? `skipped, next ${res.next.card.korean}` : "skipped");
           if (res.next) prepare(res.next.card);
-          setQueue((q) => {
-            const rest = (q ?? []).filter((i) => i.card.id !== word.id);
-            return res.next ? [introTask(res.next.card), ...rest] : rest;
-          });
-          advance(undefined);
+          advance(dispatch({ type: "skipped", word, next: res.next }));
         },
         (e: Error) => {
           logServer(logged, `not sent: ${e.message}`);
@@ -532,42 +368,29 @@ export function ReviewScreen({
         },
       )
       .finally(() => setSkipping(false));
-  }, [item, skipping, fixing, prepare, advance]);
+  }, [item, skipping, fixing, prepare, dispatch, advance]);
 
   /**
    * "Can't listen now" on a task by ear: it isn't answered, and nothing more is asked by ear this
    * session. A new word's ear step is written from its translation instead; reviews by ear stay due.
    */
   const cantListen = useCallback(() => {
-    if (!item || !queue) return;
+    const item = current(machine.current!);
+    if (!item) return;
     logOutcome({ result: "skipped", note: "can't listen now" });
     logEvent("cant-listen", { korean: item.card.korean });
-    deaf.current = true;
-    spare.current = withoutListening(spare.current);
-    setMistakes((m) => withoutListening(m));
-    if (fixing) setFixes((f) => withoutListening(f ?? []));
-    else setQueue(withoutListening(queue));
     setLast(undefined);
     void releaseHeldReview();
     setExit(undefined);
-    // Nothing by ear is left to play.
-    advance(undefined);
-  }, [item, queue, fixing, advance]);
+    advance(dispatch({ type: "cantListen" }));
+  }, [dispatch, advance]);
   const onCantListen = mayGoDeaf ? cantListen : undefined;
 
   /** "Another round": as many answers again; the same queue goes on, or a fresh one if it ran out. */
   const more = useCallback(() => {
     logEvent("another-round");
-    setGoal(answered + SESSION_TASKS);
-    setOver(false);
-    setStarted(new Set());
-    setMistakes([]);
-    setFixes(undefined);
-    if (!queue?.length) {
-      setQueue(undefined);
-      setRound((r) => r + 1);
-    }
-  }, [queue, answered]);
+    advance(dispatch({ type: "more" }));
+  }, [dispatch, advance]);
 
   /** Brings the last card back with its answer open, so it can be graded again. */
   const back = useCallback(() => {
@@ -575,21 +398,18 @@ export function ReviewScreen({
     setLast(undefined);
     // Already sent (the screen was left and reopened): that rating stays.
     if (!takeBackReview(last.reviewId)) return;
-    logEvent("back", { to: last.queue[0]?.card.korean });
-    setQueue(last.queue);
-    setDone(last.done);
-    setMistakes(last.mistakes);
+    logEvent("back", { to: current(last.state)?.card.korean });
+    dispatch({ type: "back", to: last.state });
     setExit(undefined);
     advance(undefined);
     // Its answer open, to be graded again.
     setRevealed(true);
-  }, [last, pause, fixing, advance]);
+  }, [last, pause, fixing, dispatch, advance]);
 
   // The log: each task as it comes on screen, and the screens between them.
   useEffect(() => {
     if (!item) return;
-    const way = taskWay(item, { quiet, typed });
-    logShown(step, item, way, fixing ? "fix" : item.extra ? "extra" : "main", cloze ? `${cloze.before}[${cloze.word}]${cloze.after}` : undefined);
+    logShown(step, item, taskWay(item, m.asked), fixing ? "fix" : item.extra ? "extra" : "main", cloze ? `${cloze.before}[${cloze.word}]${cloze.after}` : undefined);
   }, [step, item]);
   useEffect(() => {
     if (fixIntro) logEvent("fix-intro", { mistakes: mistakes.length });
@@ -623,6 +443,7 @@ export function ReviewScreen({
     return () => removeEventListener("keydown", onKey);
   }, [revealed, reveal, rate, back, listening, speaking, item, pause]);
 
+  const { answered, goal, done, total } = m;
   const stretch = SESSION_TASKS - (goal - answered);
   // Past the goal: "15 +2", the steps added to finish the words begun.
   const counted = stretch > SESSION_TASKS ? `${SESSION_TASKS} +${stretch - SESSION_TASKS}` : `${stretch} / ${SESSION_TASKS}`;
@@ -675,7 +496,7 @@ export function ReviewScreen({
 
       {fixIntro && <FixIntro mistakes={mistakes} onStart={startFixes} />}
 
-      {summary && <SessionDone {...learnt} onMore={more} empty={!queue[0] && !usableSpare([], spare.current, seen.current).length} press={longPress} />}
+      {summary && <SessionDone {...learnt} onMore={more} empty={exhausted(m)} press={longPress} />}
 
       {!session && queue && !card && (
         <Finished press={longPress}>{done ? `Cards reviewed: ${done}. That's all for today.` : "Nothing to review right now."}</Finished>
@@ -713,8 +534,7 @@ export function ReviewScreen({
           aloud={canRecord() && (
             <button type="button" className="link-button inline" onClick={() => {
               logEvent("switched", { to: "say" });
-              setSilent(false);
-              setQuiet((s) => toggled(s, item));
+              dispatch({ type: "toSay" });
             }}>
               record your voice
             </button>
@@ -730,8 +550,7 @@ export function ReviewScreen({
           quiet={(options[item.card.id]?.length ?? 0) > 0 && (
             <button type="button" className="link-button inline" onClick={() => {
               logEvent("switched", { to: "choice" });
-              setQuiet((s) => toggled(s, item));
-              if (session && queue) hush(queue.slice(1));
+              dispatch({ type: "toChoice", canPick });
             }}>
               Choose from options
             </button>
@@ -757,10 +576,4 @@ export function ReviewScreen({
       )}
     </main>
   );
-}
-
-function toggled<T>(set: ReadonlySet<T>, value: T): ReadonlySet<T> {
-  const next = new Set(set);
-  if (!next.delete(value)) next.add(value);
-  return next;
 }
