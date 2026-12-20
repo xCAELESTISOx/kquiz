@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, desc, eq, gt, gte, inArray, isNull, ne, sql } from "drizzle-orm";
 import type { Db } from "./db/client.js";
 import { cards, sessionLogs, taskAnswers } from "./db/schema.js";
 
@@ -88,9 +88,13 @@ export function answeredTasks(tasks: unknown[]): {
   });
 }
 
-/** Puts a session log's answers in `task_answers`, replacing what an earlier save of it put there. */
-export function indexSessionTasks(db: Pick<Db, "select" | "insert" | "delete">, userId: number, logId: string, tasks: unknown[]): void {
-  db.delete(taskAnswers).where(eq(taskAnswers.logId, logId)).run();
+/**
+ * Puts a session log's answers in `task_answers`, replacing what an earlier save of it put there.
+ * `tasks` are the log's tasks after the first `from` (a save of only the part that changed); the
+ * rows of the tasks before them stay.
+ */
+export function indexSessionTasks(db: Pick<Db, "select" | "insert" | "delete">, userId: number, logId: string, tasks: unknown[], from = 0): void {
+  db.delete(taskAnswers).where(and(eq(taskAnswers.logId, logId), from > 0 ? gt(taskAnswers.n, from) : undefined)).run();
   const rows = answeredTasks(tasks);
   if (!rows.length) return;
   // A card deleted since, or not the user's, has nothing to show.

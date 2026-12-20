@@ -27,6 +27,23 @@ describe("session logs", () => {
     expect(sessionLog(t.db, 2, "ABC234")).toBeUndefined();
   });
 
+  it("takes only the part that changed and asks again when a save was lost", async () => {
+    const t = testApp();
+    await t.signIn();
+    const at = "2026-11-09T05:00:00.000Z";
+    const task = (n: number, result?: string) => ({ n, card: { id: n, korean: "물", meaning: "вода" }, task: "write", answers: [], ...(result ? { result } : {}) });
+    const put = (body: Record<string, unknown>) => t.request("/session-logs/ABC234", { method: "PUT", body: { ...log(at), ...body } });
+    expect((await put({ tasks: [task(1, "right"), task(2)] })).json).toEqual({ ok: true, tasks: 2, events: 1 });
+    // Task 2 got its answer and task 3 came; one more event.
+    expect((await put({ tasks: [task(2, "wrong"), task(3)], from: 1, events: [{ at, what: "x" }], eventsFrom: 1 })).json).toEqual({ ok: true, tasks: 3, events: 2 });
+    expect(sessionLog(t.db, 1, "ABC234")).toMatchObject({ tasks: [task(1, "right"), task(2, "wrong"), task(3)], events: [{ what: "start" }, { what: "x" }] });
+    // A part past what is kept: the server says where it stands, and nothing changes.
+    const gap = await put({ tasks: [task(5)], from: 4, events: [], eventsFrom: 2 });
+    expect(gap.status).toBe(409);
+    expect(gap.json).toEqual({ error: "gap", tasks: 3, events: 2 });
+    expect(sessionLog(t.db, 1, "ABC234")!.tasks).toHaveLength(3);
+  });
+
   it("rejects bad ids and needs a session", async () => {
     const t = testApp();
     expect((await t.request("/session-logs/ABC234", { method: "PUT", body: log("2026-11-09T05:00:00.000Z") })).status).toBe(401);

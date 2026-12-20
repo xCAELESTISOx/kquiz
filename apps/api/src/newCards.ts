@@ -8,7 +8,7 @@
 // from its translation. Right, and it is learned: it enters reviews (FSRS), first due the next day.
 // Wrong, and it goes one step down too: back among the words being learned on the ladder's last
 // step, to be passed in that session and checked again later. The owner can also mark a word they already know as learned (markLearned).
-import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import type { Db } from "./db/client.js";
 import { cards, reviewStates, sessionLogs } from "./db/schema.js";
 import { toCardDto, type CardDto } from "./cardStore.js";
@@ -114,42 +114,48 @@ export function newCards(db: Db, userId: number, now = new Date()): NewCards {
   return { queued, learning, next, started, fresh, pool: c.pool };
 }
 
-/** How many of the latest "Learn" sessions are looked through for the last one that did anything. */
-const LOOK_BACK = 20;
-
 /**
- * How many new words the last "Learn" session met (not `current`, the one asking): the words it
- * showed as new (its log, sessionLogs.ts), less the ones put off with "Not now", and the words first
- * answered on their ladder since it began (cards.learnMetAt), in case the end of its log was lost.
- * A session left before its first task doesn't count as one. 0 when there was none.
+ * How many new words the last "Learn" session met (not `current`, the one asking): the words the app
+ * said it showed as new there (cards.metSession; "Not now" takes that back), and the words first
+ * answered on their ladder since it began (cards.learnMetAt), in case that request was lost with the
+ * end of the session. A session left before its first task doesn't count as one. 0 when there was none.
  */
 export function metLastSession(db: Pick<Db, "select">, userId: number, current?: string): number {
   const last = db
-    .select()
+    .select({ id: sessionLogs.id, startedAt: sessionLogs.startedAt })
     .from(sessionLogs)
-    .where(and(eq(sessionLogs.userId, userId), current ? ne(sessionLogs.id, current) : undefined))
+    .where(
+      and(
+        eq(sessionLogs.userId, userId),
+        eq(sessionLogs.screen, "learn"),
+        gt(sessionLogs.tasks, 0),
+        current ? ne(sessionLogs.id, current) : undefined,
+      ),
+    )
     .orderBy(desc(sessionLogs.startedAt))
-    .limit(LOOK_BACK)
-    .all()
-    .find((row) => {
-      const data = row.data as { screen?: unknown; tasks?: unknown };
-      return data.screen === "learn" && Array.isArray(data.tasks) && data.tasks.length > 0;
-    });
+    .limit(1)
+    .get();
   if (!last) return 0;
-  const met = new Set<number>();
-  for (const task of (last.data as { tasks: Record<string, unknown>[] }).tasks) {
-    const id = (task.card as { id?: unknown } | undefined)?.id;
-    if (task.learn !== "intro" || typeof id !== "number") continue;
-    const putOff = task.result === "skipped" && Array.isArray(task.answers) && task.answers.some((a) => (a as { note?: unknown }).note === "not now");
-    if (!putOff) met.add(id);
-  }
-  for (const row of db
-    .select({ id: cards.id })
-    .from(cards)
-    .where(and(eq(cards.userId, userId), gte(cards.learnMetAt, last.startedAt)))
-    .all())
-    met.add(row.id);
-  return met.size;
+  return (
+    db
+      .select({ n: sql<number>`count(*)` })
+      .from(cards)
+      .where(and(eq(cards.userId, userId), or(eq(cards.metSession, last.id), gte(cards.learnMetAt, last.startedAt))))
+      .get()?.n ?? 0
+  );
+}
+
+/**
+ * The app showed a new word as new in session `session` ("Learn"): it counts towards that session's
+ * new words. False when the card isn't the user's or isn't new any more.
+ */
+export function markMet(db: Db, userId: number, id: number, session: string): boolean {
+  const res = db
+    .update(cards)
+    .set({ metSession: session })
+    .where(and(eq(cards.id, id), eq(cards.userId, userId), isNull(cards.introducedAt)))
+    .run();
+  return res.changes > 0;
 }
 
 /**
@@ -321,7 +327,7 @@ export function skipLearning(db: Db, userId: number, id: number, now: Date): Ski
     const row = tx.select().from(cards).where(and(eq(cards.id, id), eq(cards.userId, userId))).get();
     if (!row) return { status: "not_found" };
     if (row.introducedAt || row.learnPassedAt || row.learnStep > 0 || row.learnMetAt) return { status: "not_new" };
-    tx.update(cards).set({ learningAt: null, learnStep: 0, skippedAt: now }).where(eq(cards.id, id)).run();
+    tx.update(cards).set({ learningAt: null, learnStep: 0, skippedAt: now, metSession: null }).where(eq(cards.id, id)).run();
     const [next] = room(counts(tx, userId, now)) > 0 ? pick(tx as unknown as Db, userId, 1, now, id) : [];
     return { status: "skipped", next: next ? { card: withSimilar(tx as unknown as Db, userId, [toCardDto(next)])[0]!, step: 0 } : null };
   });
