@@ -381,7 +381,6 @@ export const api = {
     return res;
   },
 
-  /** Takes a queued card into reviews now, outside the daily allowance. */
   /** The new words for a session: due for their check, then being learned (filled up from the pool). */
   /** `session`: the asking session's log id; `newLeft` is how many words it may meet as new, after the session before it. */
   learning: (session?: string) =>
@@ -449,12 +448,12 @@ export const api = {
     request<{ scores: Record<number, WordScore> }>("GET", `/reviews/word-scores${cardIds ? `?cardIds=${cardIds.join(",")}` : ""}`, {
       fallback: (m) => ({ scores: m.wordScores(cardIds) }),
     }),
-  /** Wrong options for the "pick the Korean word" screen, by card id. */
   /** How each word has gone in each kind of task (fresh answers weigh more), for asking it the way it goes worst. */
   wordSkills: (cardIds: number[]) =>
     request<{ skills: Record<number, WordSkills> }>("GET", `/reviews/word-skills?cardIds=${cardIds.join(",")}`, {
       fallback: () => ({ skills: {} }),
     }),
+  /** Wrong options for the "pick the Korean word" screen, by card id. */
   choices: (cardIds: number[]) =>
     request<{ options: Record<number, ChoiceOption[]> }>("GET", `/reviews/choices?cardIds=${cardIds.join(",")}`, {
       fallback: (m) => ({ options: m.choices(cardIds) }),

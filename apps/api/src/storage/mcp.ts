@@ -10,7 +10,7 @@ import { cards, oauthClients, oauthCodes, oauthGrants, phoneStats, reviewLog, us
 import { activeUser } from "../users.js";
 import type { OwnerAuth, UserStores } from "../mcp/app.js";
 import type { OAuthStore } from "../mcp/oauth-store.js";
-import type { CardQuery, CardStore, DrillStore, GrammarStore, Member, NewDrill, PictureChange, PictureStore, SessionLogStore, SharingStore, ShareResult, SimilarPair, SimilarResult } from "../mcp/store.js";
+import type { CardQuery, CardStore, StoredCard, DrillStore, GrammarStore, Member, NewDrill, PictureChange, PictureStore, SessionLogStore, SharingStore, ShareResult, SimilarPair, SimilarResult } from "../mcp/store.js";
 import { fetchPicture, PictureError, processPicture, setCardPicture, setPictureHasText } from "../pictures.js";
 import { linkSimilar, unlinkSimilar, withSimilar } from "../similar.js";
 import { findLeeches } from "../leeches.js";
@@ -20,17 +20,6 @@ import { addDrills, listDrills } from "../practice.js";
 import { getStats } from "../reviewStore.js";
 import { statsOverview, zoneOffset } from "../statsStore.js";
 import { addGrammar, findGrammar, linkSimilarGrammar, updateGrammar } from "../grammar.js";
-
-export type StoredCard = NewCard & {
-  id: string;
-  similar?: { id: string; korean: string; meaning: string; note?: string }[];
-  speakable: boolean;
-  /** Waiting to be learned (newCards.ts), not yet in reviews. */
-  queued: boolean;
-  source: CardSource;
-  createdAt: string;
-  updatedAt: string;
-};
 
 function toStoredCard(card: CardDto): StoredCard {
   const optional = (value: string | null) => value ?? undefined;
@@ -135,10 +124,10 @@ export class SqliteCardStore implements CardStore {
     return withSimilar(this.db, this.userId, rows.map(toCardDto)).map(toStoredCard);
   }
 
-  async update(id: string, patch: Partial<NewCard> & { speakable?: boolean }): Promise<StoredCard | null> {
+  async update(id: string, patch: CardPatch): Promise<StoredCard | null> {
     const numericId = Number(id);
     if (!Number.isSafeInteger(numericId) || numericId <= 0) return null;
-    const result = updateCard(this.db, this.userId, numericId, patch as CardPatch);
+    const result = updateCard(this.db, this.userId, numericId, patch);
     if ("card" in result) return toStoredCard(result.card);
     if (result.error === "duplicate") throw new Error(`Card ${result.existingId} already has this Korean text`);
     return null;

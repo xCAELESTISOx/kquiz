@@ -4,7 +4,8 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { beforeEach, describe, expect, it } from "vitest";
 import { CLAUDE_REDIRECT_URIS, createMcpApp, isLoopback } from "./app.js";
 import { MemoryOAuthStore } from "./oauth-store.js";
-import { MemoryCardStore, MemoryDrillStore, type GrammarStore } from "./store.js";
+import type { GrammarStore } from "./store.js";
+import { MemoryCardStore, MemoryDrillStore } from "./testing.js";
 import { openDb } from "../db/client.js";
 import { sqliteGrammar } from "../storage/mcp.js";
 
