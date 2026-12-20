@@ -260,10 +260,6 @@ export interface CardSummary {
   tags: { tag: string; count: number }[];
 }
 
-export interface Settings {
-  newPerDay: number;
-}
-
 /** GET /api/stats. Modes are keys, so a mode added later shows up without a contract change. */
 export interface StatsOverview {
   today: string;

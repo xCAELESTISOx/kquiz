@@ -81,7 +81,7 @@ describe("invites", () => {
 });
 
 describe("separate data", () => {
-  it("shows each person only their own cards, reviews, drills, settings and export", async () => {
+  it("shows each person only their own cards, reviews, drills, FSRS settings and export", async () => {
     const t = await withFriend();
     const mine = (await t.request("/cards", { body: { korean: "물", meaning: "вода" } })).json.card;
     expect((await t.friend.request("/cards")).json.cards).toEqual([]);
@@ -103,8 +103,6 @@ describe("separate data", () => {
     expect((await t.friend.request("/reviews/stats")).json).toMatchObject({ cards: 1, reviewedToday: 1 });
     expect((await t.request("/reviews/queue?mode=meaning")).json.items.map((i: { card: { id: number } }) => i.card.id)).toEqual([mine.id]);
 
-    await t.friend.request("/settings", { method: "PATCH", body: { newPerDay: 3 } });
-    expect((await t.request("/settings")).json.newPerDay).toBe(15);
     await t.friend.request("/reviews/fsrs", { method: "PUT", body: { mode: "meaning", desiredRetention: 0.85 } });
     expect((await t.request("/reviews/fsrs")).json.modes[0].desiredRetention).toBe(0.9);
 

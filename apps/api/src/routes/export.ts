@@ -4,7 +4,6 @@ import type { AuthVariables } from "../auth/sessions.js";
 import { toCardDto } from "../cardStore.js";
 import type { Db } from "../db/client.js";
 import { attempts, cards, reviewLog, reviewStates } from "../db/schema.js";
-import { getSettings } from "../settings.js";
 
 export const EXPORT_VERSION = 1;
 
@@ -19,7 +18,6 @@ export function exportData(db: Db, userId: number, now: Date) {
     app: "kquiz",
     version: EXPORT_VERSION,
     exportedAt: now.toISOString(),
-    settings: getSettings(db, userId),
     cards: db
       .select()
       .from(cards)

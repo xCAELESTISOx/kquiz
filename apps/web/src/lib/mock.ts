@@ -28,7 +28,6 @@ import type {
   ReviewMode,
   ReviewResult,
   ScoreResult,
-  Settings,
   Stats,
   StatsOverview,
   Level,
@@ -45,7 +44,6 @@ interface MockState {
   reps: Record<string, number>;
   reviewIds: string[];
   reviewedToday: { day: string; count: number };
-  newPerDay: number;
   /** New words being learned (apps/api newCards.ts): since when, the ladder step, when it was climbed. */
   learn?: Record<number, { at: string | null; step: number; passedAt: string | null; met?: boolean }>;
   /** When a new word was skipped as met: it waits at the back of the pool from then on. */
@@ -166,7 +164,7 @@ export class MockApi {
     const saved = storage.getItem(KEY);
     this.state = saved
       ? (JSON.parse(saved) as MockState)
-      : { nextId: 1, cards: [], due: {}, reps: {}, reviewIds: [], reviewedToday: { day: "", count: 0 }, newPerDay: 15 };
+      : { nextId: 1, cards: [], due: {}, reps: {}, reviewIds: [], reviewedToday: { day: "", count: 0 } };
     if (!saved) {
       // The sample deck is already learned; the queued sample is a lesson still to learn.
       for (const card of SEED) this.insert(card, "app", true);
@@ -416,16 +414,6 @@ export class MockApi {
     }
     this.save();
     return answer;
-  }
-
-  settings(): Settings {
-    return { newPerDay: this.state.newPerDay };
-  }
-
-  updateSettings(patch: Partial<Settings>): Settings {
-    if (patch.newPerDay !== undefined) this.state.newPerDay = patch.newPerDay;
-    this.save();
-    return this.settings();
   }
 
   addCard(input: NewCard): AddCardResult {
