@@ -94,6 +94,8 @@ interface RequestOptions<T> {
    * always are; a change only when sending it twice does no harm worth an error on screen.
    */
   resend?: boolean;
+  /** Keep this GET's answer for `remembered`, so the screen can be drawn at once next time. */
+  remember?: boolean;
 }
 
 /** The connection, not the server: offline, or cut off by iOS while the app was in the background. */
@@ -105,7 +107,7 @@ export function isConnectionError(error: unknown): boolean {
 
 export async function request<T>(method: string, path: string, opts: RequestOptions<T> = {}): Promise<T> {
   const data = await send(method, path, opts);
-  if (method === "GET") lastAnswers.set(path, data);
+  if (method === "GET" && opts.remember) rememberAnswer(path, data);
   return data;
 }
 
@@ -172,9 +174,21 @@ async function send<T>(method: string, path: string, opts: RequestOptions<T> & {
   return (await res.json()) as T;
 }
 
-// The last answer to each GET, so a screen opened again shows it at once and refreshes behind it.
-// Memory only: signing in reloads the page, so one person's answers never reach another.
+// The last answer to each GET marked `remember`, so a screen opened again shows it at once and
+// refreshes behind it. Only what `remembered` reads is kept: everything else (options, skills,
+// session queues) would only pile up over a long session. Memory only: signing in reloads the
+// page, so one person's answers never reach another.
 const lastAnswers = new Map<string, unknown>();
+// Card lists differ by search and filter; only the latest few are worth keeping.
+const REMEMBERED_LISTS = 12;
+
+function rememberAnswer(path: string, data: unknown) {
+  lastAnswers.delete(path);
+  lastAnswers.set(path, data);
+  if (!path.startsWith("/cards?")) return;
+  const lists = [...lastAnswers.keys()].filter((key) => key.startsWith("/cards?"));
+  for (const old of lists.slice(0, Math.max(0, lists.length - REMEMBERED_LISTS))) lastAnswers.delete(old);
+}
 
 function lastAnswer<T>(path: string): T | undefined {
   return lastAnswers.get(path) as T | undefined;
@@ -233,6 +247,7 @@ export const remembered = {
 
 export async function authStatus(): Promise<AuthStatus> {
   const status = await request<AuthStatus>("GET", "/auth/status", {
+    remember: true,
     fallback: () => ({ authenticated: true, setupRequired: false, csrfToken: "mock" }),
   });
   csrfToken = status.csrfToken;
@@ -277,6 +292,19 @@ const recentQueues = new Map<string, { at: number; promise: Promise<{ items: Que
 
 // Families change only when cards are added or edited, rarely mid-session; a reload refreshes them.
 const families = new Map<string, Promise<Family[]>>();
+const FAMILIES_KEPT = 100;
+
+/** The server takes at most this many card ids in one request (apps/api routes/reviews.ts). */
+export const MAX_IDS = 200;
+
+/** Asks for `ids` in parts the server accepts and puts the answers into one record. */
+export async function inBatches<T>(ids: number[], ask: (part: number[]) => Promise<Record<number, T>>): Promise<Record<number, T>> {
+  const unique = [...new Set(ids)];
+  if (unique.length <= MAX_IDS) return ask(unique);
+  const parts: number[][] = [];
+  for (let i = 0; i < unique.length; i += MAX_IDS) parts.push(unique.slice(i, i + MAX_IDS));
+  return Object.assign({}, ...(await Promise.all(parts.map(ask))));
+}
 
 export interface GrammarAnswerInput {
   id: string;
@@ -328,9 +356,9 @@ export const api = {
   addCards: (cards: NewCard[]) =>
     request<AddCardsResult>("POST", "/cards/bulk", { body: { cards }, fallback: (m) => m.addCards(cards) }),
 
-  cards: (query: CardsQuery = {}) => request<CardList>("GET", cardsPath(query), { fallback: (m) => m.cards(query) }),
+  cards: (query: CardsQuery = {}) => request<CardList>("GET", cardsPath(query), { remember: true, fallback: (m) => m.cards(query) }),
 
-  cardSummary: () => request<CardSummary>("GET", "/cards/summary", { fallback: (m) => m.cardSummary() }),
+  cardSummary: () => request<CardSummary>("GET", "/cards/summary", { remember: true, fallback: (m) => m.cardSummary() }),
 
   /** The card's roots with the other cards that share each; cached per card version. */
   family(card: Card): Promise<Family[]> {
@@ -341,12 +369,13 @@ export const api = {
         (res) => res.families,
       );
       families.set(key, promise);
+      if (families.size > FAMILIES_KEPT) families.delete(families.keys().next().value!);
       promise.catch(() => families.delete(key));
     }
     return promise;
   },
 
-  card: (id: number) => request<{ card: Card }>("GET", `/cards/${id}`, { fallback: (m) => ({ card: m.linkedCard(id) }) }),
+  card: (id: number) => request<{ card: Card }>("GET", `/cards/${id}`, { remember: true, fallback: (m) => ({ card: m.linkedCard(id) }) }),
 
   async updateCard(id: number, patch: CardPatch): Promise<UpdateCardResult> {
     const res = await request<{ card: Card } | { error: "duplicate"; existingId: number }>("PATCH", `/cards/${id}`, {
@@ -410,7 +439,7 @@ export const api = {
     return res;
   },
 
-  settings: () => request<Settings>("GET", "/settings", { fallback: (m) => m.settings() }),
+  settings: () => request<Settings>("GET", "/settings", { remember: true, fallback: (m) => m.settings() }),
 
   updateSettings: (patch: Partial<Settings>) =>
     request<Settings>("PATCH", "/settings", { body: patch, fallback: (m) => m.updateSettings(patch) }),
@@ -444,26 +473,38 @@ export const api = {
     }),
 
   /** How well each word is known, by card id: these cards, or all of them. */
-  wordScores: (cardIds?: number[]) =>
-    request<{ scores: Record<number, WordScore> }>("GET", `/reviews/word-scores${cardIds ? `?cardIds=${cardIds.join(",")}` : ""}`, {
-      fallback: (m) => ({ scores: m.wordScores(cardIds) }),
-    }),
+  wordScores: async (cardIds?: number[]) => {
+    const ask = (part?: number[]) =>
+      request<{ scores: Record<number, WordScore> }>("GET", `/reviews/word-scores${part ? `?cardIds=${part.join(",")}` : ""}`, {
+        fallback: (m) => ({ scores: m.wordScores(part) }),
+      }).then((res) => res.scores);
+    return { scores: cardIds ? await inBatches(cardIds, ask) : await ask() };
+  },
   /** How each word has gone in each kind of task (fresh answers weigh more), for asking it the way it goes worst. */
-  wordSkills: (cardIds: number[]) =>
-    request<{ skills: Record<number, WordSkills> }>("GET", `/reviews/word-skills?cardIds=${cardIds.join(",")}`, {
-      fallback: () => ({ skills: {} }),
-    }),
+  wordSkills: async (cardIds: number[]) => ({
+    skills: await inBatches(cardIds, (part) =>
+      request<{ skills: Record<number, WordSkills> }>("GET", `/reviews/word-skills?cardIds=${part.join(",")}`, {
+        fallback: () => ({ skills: {} }),
+      }).then((res) => res.skills),
+    ),
+  }),
   /** Wrong options for the "pick the Korean word" screen, by card id. */
-  choices: (cardIds: number[]) =>
-    request<{ options: Record<number, ChoiceOption[]> }>("GET", `/reviews/choices?cardIds=${cardIds.join(",")}`, {
-      fallback: (m) => ({ options: m.choices(cardIds) }),
-    }),
+  choices: async (cardIds: number[]) => ({
+    options: await inBatches(cardIds, (part) =>
+      request<{ options: Record<number, ChoiceOption[]> }>("GET", `/reviews/choices?cardIds=${part.join(",")}`, {
+        fallback: (m) => ({ options: m.choices(part) }),
+      }).then((res) => res.options),
+    ),
+  }),
 
   /** Blocks to build each phrase among the cards from, with wrong ones mixed in, by card id. */
-  blocks: (cardIds: number[]) =>
-    request<{ tiles: Record<number, PhraseTiles> }>("GET", `/reviews/blocks?cardIds=${cardIds.join(",")}`, {
-      fallback: (m) => ({ tiles: m.blocks(cardIds) }),
-    }),
+  blocks: async (cardIds: number[]) => ({
+    tiles: await inBatches(cardIds, (part) =>
+      request<{ tiles: Record<number, PhraseTiles> }>("GET", `/reviews/blocks?cardIds=${part.join(",")}`, {
+        fallback: (m) => ({ tiles: m.blocks(part) }),
+      }).then((res) => res.tiles),
+    ),
+  }),
 
   /** Every card of a group, due or not, in random order. Queued cards in it are taken into reviews. */
   group: (mode: QueueMode, filter: GroupFilter, modes?: ReviewMode[]) =>
@@ -475,15 +516,15 @@ export const api = {
   review: (reviews: ReviewInput[]) =>
     request<{ results: ReviewResult[] }>("POST", "/reviews", { body: { reviews }, fallback: (m) => m.review(reviews) }),
 
-  stats: () => request<Stats>("GET", "/reviews/stats", { fallback: (m) => m.stats() }),
+  stats: () => request<Stats>("GET", "/reviews/stats", { remember: true, fallback: (m) => m.stats() }),
 
   /** The statistics screen, with days in the phone's time zone. */
   statsOverview: () =>
-    request<StatsOverview>("GET", statsOverviewPath(), { fallback: (m) => m.statsOverview() }),
+    request<StatsOverview>("GET", statsOverviewPath(), { remember: true, fallback: (m) => m.statsOverview() }),
 
-  leeches: () => request<{ items: Leech[] }>("GET", "/reviews/leeches", { fallback: () => ({ items: [] }) }),
+  leeches: () => request<{ items: Leech[] }>("GET", "/reviews/leeches", { remember: true, fallback: () => ({ items: [] }) }),
 
-  fsrs: () => request<FsrsStatus>("GET", "/reviews/fsrs", { fallback: (m) => m.fsrs() }),
+  fsrs: () => request<FsrsStatus>("GET", "/reviews/fsrs", { remember: true, fallback: (m) => m.fsrs() }),
 
   setRetention: (mode: ReviewMode, desiredRetention: number) =>
     request<FsrsStatus>("PUT", "/reviews/fsrs", {
